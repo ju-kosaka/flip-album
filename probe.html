@@ -1,0 +1,389 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>メディア機能プローブ</title>
+<style>
+  :root { color-scheme: light dark; --ok:#1a7f37; --ng:#b42318; --wa:#9a6700; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+         line-height:1.6; max-width:820px; margin-inline:auto; }
+  h1 { font-size:1.15rem; margin:0 0 4px; }
+  h2 { font-size:1rem; margin:24px 0 8px; padding-bottom:4px; border-bottom:1px solid #8884; }
+  p.lead { margin:0 0 16px; font-size:.85rem; opacity:.75; }
+  button { font:inherit; padding:10px 14px; border-radius:8px; border:1px solid #8886;
+           background:#8881; cursor:pointer; margin:0 8px 8px 0; }
+  button:disabled { opacity:.4; cursor:default; }
+  table { width:100%; border-collapse:collapse; font-size:.82rem; }
+  td { padding:4px 6px; border-bottom:1px solid #8883; vertical-align:top; }
+  td:first-child { white-space:nowrap; font-family:ui-monospace,SFMono-Regular,Menlo,monospace; }
+  td:last-child { text-align:right; white-space:nowrap; font-weight:600; }
+  .ok { color:var(--ok); } .ng { color:var(--ng); } .wa { color:var(--wa); }
+  video { width:100%; max-width:360px; background:#000; border-radius:8px; display:block; margin:8px 0; }
+  canvas { max-width:180px; border-radius:8px; display:block; margin:8px 0; }
+  #log { font-family:ui-monospace,Menlo,monospace; font-size:.75rem; white-space:pre-wrap;
+         background:#8881; padding:10px; border-radius:8px; max-height:220px; overflow:auto; }
+  textarea { width:100%; height:180px; font-family:ui-monospace,Menlo,monospace; font-size:.7rem; }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; }
+</style>
+<body>
+
+<h1>メディア機能プローブ</h1>
+<p class="lead">この端末で実際に何が動くかを計測するページ。外部通信もライブラリも一切なし。上から順にボタンを押していってね。</p>
+
+<h2>1. 環境</h2>
+<table id="env"></table>
+
+<h2>2. API の有無</h2>
+<table id="apis"></table>
+
+<h2>3. MediaRecorder が受け付ける形式</h2>
+<table id="mime"></table>
+
+<h2>4. WebCodecs のエンコード可否</h2>
+<button id="btnCodecs">WebCodecs を調べる</button>
+<table id="codecs"></table>
+
+<h2>5. 実測テスト</h2>
+<div class="row">
+  <button id="btnCam">① カメラ+マイク取得</button>
+  <button id="btnPhoto" disabled>② 静止画キャプチャ</button>
+  <button id="btnRecCam" disabled>③ カメラ直録画(3秒)</button>
+  <button id="btnRecCanvas" disabled>④ canvas合成録画(3秒)</button>
+  <button id="btnFlip" disabled>⑤ 前後カメラ切替</button>
+  <button id="btnShare" disabled>⑥ 生成物を共有</button>
+  <button id="btnStop" disabled>停止</button>
+</div>
+<div class="row">
+  <video id="preview" playsinline muted autoplay></video>
+  <div>
+    <canvas id="shot" width="320" height="240"></canvas>
+    <video id="playback" playsinline controls></video>
+  </div>
+</div>
+<div id="log">まだ何も実行してないよ。</div>
+
+<h2>6. 結果（これをコピーして貼って）</h2>
+<button id="btnCopy">クリップボードにコピー</button>
+<textarea id="out" readonly></textarea>
+
+<script>
+const R = { env:{}, apis:{}, mime:{}, codecs:{}, tests:{} };
+const $ = id => document.getElementById(id);
+const log = m => { const el=$('log'); el.textContent += '\n' + m; el.scrollTop = el.scrollHeight; dump(); };
+const dump = () => { $('out').value = JSON.stringify(R, null, 2); };
+
+function row(tbl, k, v) {
+  const cls = v === true ? 'ok' : v === false ? 'ng' : '';
+  const txt = v === true ? 'OK' : v === false ? 'NG' : String(v);
+  tbl.insertAdjacentHTML('beforeend',
+    `<tr><td>${k}</td><td class="${cls}">${txt}</td></tr>`);
+}
+
+/* ---- 1. 環境 ---- */
+R.env = {
+  userAgent: navigator.userAgent,
+  platform: navigator.platform || '',
+  isSecureContext,
+  screen: `${screen.width}x${screen.height} @${devicePixelRatio}x`,
+  memoryGB: navigator.deviceMemory || 'unknown',
+  cores: navigator.hardwareConcurrency || 'unknown',
+};
+for (const [k,v] of Object.entries(R.env)) row($('env'), k, v);
+if (!isSecureContext) row($('env'), '⚠️ 警告', 'https でないので getUserMedia は動かない');
+
+/* ---- 2. API の有無 ---- */
+const has = {
+  'getUserMedia': !!navigator.mediaDevices?.getUserMedia,
+  'MediaRecorder': typeof MediaRecorder !== 'undefined',
+  'canvas.captureStream': typeof document.createElement('canvas').captureStream === 'function',
+  'MediaStreamTrackProcessor': typeof MediaStreamTrackProcessor !== 'undefined',
+  'VideoEncoder (WebCodecs)': typeof VideoEncoder !== 'undefined',
+  'AudioEncoder (WebCodecs)': typeof AudioEncoder !== 'undefined',
+  'VideoFrame': typeof VideoFrame !== 'undefined',
+  'OffscreenCanvas': typeof OffscreenCanvas !== 'undefined',
+  'AudioContext': typeof (window.AudioContext || window.webkitAudioContext) !== 'undefined',
+  'ImageCapture': typeof ImageCapture !== 'undefined',
+  'navigator.share': typeof navigator.share === 'function',
+  'navigator.canShare(files)': (() => {
+    try { return !!navigator.canShare?.({ files:[new File([new Blob(['x'])],'a.txt',{type:'text/plain'})] }); }
+    catch { return false; }
+  })(),
+  'showSaveFilePicker': typeof window.showSaveFilePicker === 'function',
+  'OPFS (storage.getDirectory)': typeof navigator.storage?.getDirectory === 'function',
+  'WakeLock': typeof navigator.wakeLock?.request === 'function',
+  'SharedArrayBuffer': typeof SharedArrayBuffer !== 'undefined',
+  'crossOriginIsolated': !!window.crossOriginIsolated,
+  'WebGL2': (() => { try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; } })(),
+};
+R.apis = has;
+for (const [k,v] of Object.entries(has)) row($('apis'), k, v);
+
+navigator.storage?.estimate?.().then(e => {
+  R.env.storageQuotaMB = Math.round((e.quota||0)/1048576);
+  row($('env'), 'ストレージ上限', R.env.storageQuotaMB + ' MB');
+}).catch(()=>{});
+
+/* ---- 3. MediaRecorder mimeType ---- */
+const MIMES = [
+  'video/mp4',
+  'video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+  'video/mp4;codecs=avc1.4d002a,mp4a.40.2',
+  'video/mp4;codecs=h264,aac',
+  'video/mp4;codecs=hvc1',
+  'video/webm',
+  'video/webm;codecs=vp8,opus',
+  'video/webm;codecs=vp9,opus',
+  'video/webm;codecs=h264,opus',
+  'video/webm;codecs=av01,opus',
+  'audio/mp4',
+  'audio/mp4;codecs=mp4a.40.2',
+  'audio/webm;codecs=opus',
+  'audio/aac',
+];
+if (typeof MediaRecorder !== 'undefined') {
+  for (const m of MIMES) {
+    const ok = MediaRecorder.isTypeSupported(m);
+    R.mime[m] = ok;
+    row($('mime'), m, ok);
+  }
+} else {
+  row($('mime'), 'MediaRecorder', false);
+}
+
+/* ---- 4. WebCodecs ---- */
+$('btnCodecs').onclick = async () => {
+  const V = ['avc1.42001f','avc1.4d0028','vp8','vp09.00.10.08','av01.0.04M.08'];
+  const A = ['mp4a.40.2','opus'];
+  if (typeof VideoEncoder === 'undefined') { row($('codecs'),'VideoEncoder', false); dump(); return; }
+  for (const c of V) {
+    let ok = false;
+    try {
+      const r = await VideoEncoder.isConfigSupported({ codec:c, width:1280, height:720, bitrate:2_500_000, framerate:30 });
+      ok = !!r.supported;
+    } catch (e) { ok = 'error: ' + e.name; }
+    R.codecs['video/'+c] = ok; row($('codecs'), 'video ' + c, ok);
+  }
+  for (const c of A) {
+    let ok = false;
+    try {
+      const r = await AudioEncoder.isConfigSupported({ codec:c, sampleRate:48000, numberOfChannels:2, bitrate:128000 });
+      ok = !!r.supported;
+    } catch (e) { ok = 'error: ' + e.name; }
+    R.codecs['audio/'+c] = ok; row($('codecs'), 'audio ' + c, ok);
+  }
+  dump();
+};
+
+/* ---- 5. 実測 ---- */
+let stream = null, facing = 'user', lastBlob = null, lastExt = 'webm';
+
+function pickMime(kind) {
+  const list = MIMES.filter(m => m.startsWith(kind));
+  return list.find(m => MediaRecorder.isTypeSupported(m)) || '';
+}
+
+$('btnCam').onclick = async () => {
+  try {
+    const t0 = performance.now();
+    stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: facing, width:{ideal:1280}, height:{ideal:720} },
+      audio: true,
+    });
+    $('preview').srcObject = stream;
+    const v = stream.getVideoTracks()[0]?.getSettings() || {};
+    const a = stream.getAudioTracks()[0]?.getSettings() || {};
+    R.tests.getUserMedia = { ok:true, ms:Math.round(performance.now()-t0),
+      video:{ w:v.width, h:v.height, fps:v.frameRate, facing:v.facingMode }, audio:{ sr:a.sampleRate } };
+    log(`① カメラ取得OK  ${v.width}x${v.height} ${Math.round(v.frameRate||0)}fps facing=${v.facingMode}`);
+    ['btnPhoto','btnRecCam','btnRecCanvas','btnFlip','btnStop'].forEach(i => $(i).disabled = false);
+  } catch (e) {
+    R.tests.getUserMedia = { ok:false, error:`${e.name}: ${e.message}` };
+    log(`① カメラ取得NG  ${e.name}: ${e.message}`);
+  }
+};
+
+$('btnPhoto').onclick = async () => {
+  const t0 = performance.now();
+  const c = $('shot'), v = $('preview');
+  c.width = v.videoWidth || 320; c.height = v.videoHeight || 240;
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+  // 全黒フレームでないかを軽く判定
+  const d = c.getContext('2d').getImageData(0,0,Math.min(64,c.width),Math.min(64,c.height)).data;
+  let sum = 0; for (let i=0;i<d.length;i+=4) sum += d[i]+d[i+1]+d[i+2];
+  const avg = Math.round(sum / (d.length/4) / 3);
+  R.tests.photo = { ok:!!blob && blob.size>0, bytes:blob?.size||0, ms:Math.round(performance.now()-t0),
+                    size:`${c.width}x${c.height}`, avgLuma:avg, blackFrame: avg < 4 };
+  log(`② 静止画 ${c.width}x${c.height} ${(blob.size/1024).toFixed(0)}KB 平均輝度=${avg}${avg<4?' ← 真っ黒かも':''}`);
+};
+
+async function checkAudio(blob, meta) {
+  // decodeAudioData に mp4/webm を渡すと音声トラックだけが取り出せる。
+  // ピーク振幅まで見ないと「トラックはあるが無音」を見逃す。
+  const out = { decoded:false, audioTracks: meta.audioTracks };
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    const buf = await ac.decodeAudioData(await blob.arrayBuffer());
+    let peak = 0;
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const d = buf.getChannelData(ch);
+      for (let i = 0; i < d.length; i += 16) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+    }
+    Object.assign(out, { decoded:true, channels:buf.numberOfChannels, sampleRate:buf.sampleRate,
+      duration:+buf.duration.toFixed(2), peak:+peak.toFixed(4), silent: peak < 0.001 });
+    ac.close();
+  } catch (e) {
+    out.error = `${e.name}: ${e.message}`;
+  }
+  return out;
+}
+
+function record(srcStream, key, label) {
+  return new Promise(resolve => {
+    const mime = pickMime('video/');
+    if (!mime) { R.tests[key] = { ok:false, error:'対応 mimeType なし' }; log(`${label} NG 対応形式なし`); return resolve(); }
+    lastExt = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const chunks = [], t0 = performance.now();
+    let rec;
+    try { rec = new MediaRecorder(srcStream, { mimeType: mime, videoBitsPerSecond: 2_500_000 }); }
+    catch (e) { R.tests[key] = { ok:false, error:`${e.name}: ${e.message}`, mime }; log(`${label} NG ${e.name}`); return resolve(); }
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onerror = e => log(`${label} recorder error: ${e.error?.name}`);
+    rec.onstop = async () => {
+      const blob = new Blob(chunks, { type: mime });
+      lastBlob = blob;
+      const url = URL.createObjectURL(blob);
+      $('playback').src = url;
+      // 実際に再生できるか＆durationが取れるかを検証
+      const meta = await new Promise(res => {
+        const v = document.createElement('video');
+        v.preload = 'metadata'; v.muted = true; v.playsInline = true;
+        const to = setTimeout(() => res({ loaded:false }), 4000);
+        v.onloadedmetadata = () => { clearTimeout(to);
+          res({ loaded:true, duration:v.duration, w:v.videoWidth, h:v.videoHeight,
+                audioTracks: v.audioTracks?.length ?? null }); };
+        v.onerror = () => { clearTimeout(to); res({ loaded:false, error:'decode error' }); };
+        v.src = url;
+      });
+      // 音声が本当に鳴るかを検証する。blob サイズと loadedmetadata だけでは
+      // 「音声トラックが無い」「トラックはあるが完全な無音」を OK と誤判定してしまう。
+      const audio = await checkAudio(blob, meta);
+      R.tests[key] = { ok: blob.size>0 && meta.loaded, mime, bytes:blob.size,
+        wallMs: Math.round(performance.now()-t0), chunks: chunks.length,
+        playable: meta.loaded, duration: meta.duration, size: meta.loaded?`${meta.w}x${meta.h}`:null,
+        durationBroken: meta.loaded && !isFinite(meta.duration), audio };
+      log(`${label} ${blob.size>0&&meta.loaded?'OK':'NG'}  ${mime}  ${(blob.size/1024).toFixed(0)}KB  ` +
+          `再生=${meta.loaded?'可':'不可'}  duration=${meta.duration}` +
+          (meta.loaded && !isFinite(meta.duration) ? ' ← Infinity（既知の罠）' : ''));
+      log(`   音声: ${audio.decoded ? `${audio.channels}ch ${audio.sampleRate}Hz peak=${audio.peak}` +
+            (audio.silent ? ' ← 無音！' : ' ← 鳴ってる') : 'デコード不可 (' + (audio.error||'') + ')'}` +
+          `  audioTracks=${meta.audioTracks}`);
+      $('btnShare').disabled = !(blob.size>0);
+      resolve();
+    };
+    rec.start(250);
+    setTimeout(() => rec.state !== 'inactive' && rec.stop(), 3000);
+  });
+}
+
+$('btnRecCam').onclick = async () => { log('③ カメラ直録画 開始...'); await record(stream, 'recordCamera', '③ カメラ直録画'); };
+
+$('btnRecCanvas').onclick = async () => {
+  log('④ canvas合成録画 開始...');
+  const c = document.createElement('canvas');
+  c.width = 1280; c.height = 720;
+  const ctx = c.getContext('2d');
+  const v = $('preview');
+  let frames = 0, raf;
+  const draw = () => {
+    ctx.fillStyle = '#111'; ctx.fillRect(0,0,c.width,c.height);
+    // Ken Burns 相当のゆっくりズームを模擬（本番の合成と同じ経路を通す）
+    const z = 1 + (frames % 180) / 900;
+    if (v.videoWidth) ctx.drawImage(v, 0, 0, v.videoWidth, v.videoHeight,
+      (c.width - c.width*z)/2, (c.height - c.height*z)/2, c.width*z, c.height*z);
+    ctx.fillStyle = '#fff'; ctx.font = '48px sans-serif';
+    ctx.fillText('overlay ' + frames, 40, c.height - 40);
+    frames++;
+    raf = requestAnimationFrame(draw);
+  };
+  draw();
+
+  const cs = c.captureStream(30);
+  // マイク音声 + 合成トーンをミックスして1本の音声トラックにする
+  let mixed = cs;
+  try {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    const ac = new AC();
+    await ac.resume();
+    const dest = ac.createMediaStreamDestination();
+    const mic = ac.createMediaStreamSource(stream);
+    const g1 = ac.createGain(); g1.gain.value = 0.8; mic.connect(g1).connect(dest);
+    const osc = ac.createOscillator(); osc.frequency.value = 440;
+    const g2 = ac.createGain(); g2.gain.value = 0.05;
+    osc.connect(g2).connect(dest); osc.start();
+    mixed = new MediaStream([...cs.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+    R.tests.audioMix = { ok:true, state: ac.state, sampleRate: ac.sampleRate };
+    log('   音声ミックス OK (' + ac.state + ')');
+  } catch (e) {
+    R.tests.audioMix = { ok:false, error:`${e.name}: ${e.message}` };
+    log('   音声ミックス NG ' + e.name);
+  }
+  await record(mixed, 'recordCanvas', '④ canvas合成録画');
+  cancelAnimationFrame(raf);
+  R.tests.recordCanvas.drawnFrames = frames;
+  R.tests.recordCanvas.effectiveFps = +(frames / 3).toFixed(1);
+  log(`   描画 ${frames} フレーム（実効 ${(frames/3).toFixed(1)} fps）`);
+  dump();
+};
+
+$('btnFlip').onclick = async () => {
+  facing = facing === 'user' ? 'environment' : 'user';
+  stream?.getTracks().forEach(t => t.stop());
+  const t0 = performance.now();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video:{ facingMode: facing }, audio:true });
+    $('preview').srcObject = stream;
+    const s = stream.getVideoTracks()[0].getSettings();
+    R.tests.flip = { ok:true, facing:s.facingMode || facing, ms:Math.round(performance.now()-t0) };
+    log(`⑤ カメラ切替OK → ${s.facingMode || facing} (${Math.round(performance.now()-t0)}ms)`);
+  } catch (e) {
+    R.tests.flip = { ok:false, error:`${e.name}: ${e.message}` };
+    log(`⑤ カメラ切替NG ${e.name}`);
+  }
+};
+
+$('btnShare').onclick = async () => {
+  if (!lastBlob) return;
+  const file = new File([lastBlob], 'probe.' + lastExt, { type: lastBlob.type.split(';')[0] });
+  try {
+    if (navigator.canShare?.({ files:[file] })) {
+      await navigator.share({ files:[file], title:'probe' });
+      R.tests.share = { ok:true, via:'Web Share' };
+      log('⑥ 共有シート OK');
+    } else {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file); a.download = file.name; a.click();
+      R.tests.share = { ok:true, via:'a[download] フォールバック' };
+      log('⑥ 共有非対応 → ダウンロードで代替');
+    }
+  } catch (e) {
+    R.tests.share = { ok:false, error:`${e.name}: ${e.message}` };
+    log(`⑥ 共有NG ${e.name}: ${e.message}`);
+  }
+};
+
+$('btnStop').onclick = () => {
+  stream?.getTracks().forEach(t => t.stop());
+  $('preview').srcObject = null;
+  log('停止したよ');
+};
+
+$('btnCopy').onclick = async () => {
+  try { await navigator.clipboard.writeText($('out').value); $('btnCopy').textContent = 'コピーした ✓'; }
+  catch { $('out').select(); document.execCommand('copy'); $('btnCopy').textContent = 'コピーした ✓'; }
+};
+
+dump();
+</script>

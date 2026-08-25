@@ -1,0 +1,405 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#15171d">
+<title>めくるアルバム</title>
+<style>
+  :root{
+    --bg:#15171d; --panel:#1e222b; --line:#2f3542; --fg:#e9ebf2; --sub:#98a1b2; --accent:#ffb04d;
+    --paper:#fbf9f4; --a:0;              /* --a = めくり角度(度) */
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; min-height:100dvh; background:var(--bg); color:var(--fg);
+       font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+       display:flex; flex-direction:column; align-items:center; gap:10px;
+       padding:calc(env(safe-area-inset-top) + 14px) 14px calc(env(safe-area-inset-bottom) + 20px);}
+  h1{font-size:.95rem; margin:0; font-weight:700; letter-spacing:.05em;}
+  .wrap{width:100%; max-width:900px;}
+
+  /* ---- 本 ---- */
+  .book{
+    perspective:1800px;                 /* perspective は必ず外側の器に置く。紙側に置くと歪む */
+    perspective-origin:50% 45%;
+    width:100%;
+  }
+  .stage{
+    position:relative; width:100%; aspect-ratio:3/2;
+    transform-style:preserve-3d;
+    filter:drop-shadow(0 18px 34px #0009);
+    touch-action:pan-y;                 /* 横ドラッグは拾う。縦スクロールは残す */
+    user-select:none; -webkit-user-select:none;
+  }
+  body.single .stage{aspect-ratio:2/3; max-width:min(100%,420px); margin-inline:auto;}
+
+  .face{
+    position:absolute; top:0; height:100%; width:50%;
+    background:var(--paper); overflow:hidden;
+    container-type:inline-size;         /* 文字サイズをページ幅基準にする */
+  }
+  .face.l{left:0;  border-radius:6px 2px 2px 6px;}
+  .face.r{left:50%; border-radius:2px 6px 6px 2px;}
+  body.single .face.l{display:none;}
+  body.single .face.r{left:0; width:100%; border-radius:6px;}
+  .face img{width:100%; height:100%; object-fit:cover; display:block;
+             -webkit-user-drag:none; user-select:none; -webkit-user-select:none;}
+  .blank{position:absolute; inset:0; background:
+      repeating-linear-gradient(45deg,#f4f1ea 0 10px,#efece4 10px 20px);}
+  .no{position:absolute; bottom:8px; right:12px; font-size:.66rem; color:#0007; letter-spacing:.08em;}
+  .l .no{left:12px; right:auto;}
+
+  /* ---- ページに載せる文字 ---- */
+  .cap{
+    position:absolute; left:0; right:0; bottom:0;
+    padding:2.2em .9em .8em; pointer-events:none;
+    font-size:16px; font-size:max(12px, 4.4cqw);
+    font-weight:700; line-height:1.5; color:#fff;
+    text-shadow:0 1px 3px #000a, 0 0 14px #0006;
+    background:linear-gradient(#0000,#00000026 30%,#00000096);
+    white-space:pre-wrap; word-break:break-word;
+  }
+  body.vertical .cap{
+    left:auto; top:0; bottom:0; right:0; width:auto; max-width:62%;
+    writing-mode:vertical-rl; text-orientation:upright;
+    padding:.9em .8em .9em 2.2em;
+    background:linear-gradient(270deg,#00000096,#00000026 70%,#0000);
+  }
+
+  /* 綴じ目の陰 */
+  .gutter{position:absolute; top:0; left:50%; width:44px; height:100%; transform:translateX(-50%);
+          background:linear-gradient(90deg,#0000,#0000002e 45%,#00000038 50%,#0000002e 55%,#0000);
+          pointer-events:none; z-index:6;}
+  body.single .gutter{display:none;}
+
+  /* ---- めくる紙 ---- */
+  .leaf{
+    position:absolute; top:0; left:50%; width:50%; height:100%;
+    transform-origin:left center;
+    transform:rotateY(calc(var(--a) * 1deg));
+    transform-style:preserve-3d;
+    z-index:20;                          /* 90度をまたぐとき本の下に潜らせない */
+    pointer-events:none; display:none;
+  }
+  body.single .leaf{left:0; width:100%;}
+  .leaf[data-on]{display:block;}
+  .leaf .face{
+    inset:0; width:100%;
+    backface-visibility:hidden; -webkit-backface-visibility:hidden;
+  }
+  .leaf .face.front{border-radius:2px 6px 6px 2px;}
+  .leaf .face.back{transform:rotateY(180deg); border-radius:6px 2px 2px 6px;}
+  /* 紙にかかる陰影。角度に応じて JS が opacity を書き換える */
+  .shade{position:absolute; inset:0; pointer-events:none;}
+  .front .shade{background:linear-gradient(90deg,#00000059,#0000 38%);}
+  .back  .shade{background:linear-gradient(270deg,#00000059,#0000 38%);}
+
+  /* ---- 操作 ---- */
+  .ctl{display:flex; gap:10px; align-items:center; justify-content:center; flex-wrap:wrap; margin-top:16px;}
+  button,label.file{background:var(--panel); border:1px solid var(--line); color:var(--fg);
+                    font:inherit; font-size:.83rem; padding:10px 16px; border-radius:9px; cursor:pointer;}
+  button.main{background:var(--accent); border-color:var(--accent); color:#241802; font-weight:700;}
+  button[aria-pressed="true"]{border-color:var(--accent); color:var(--accent);}
+  button:disabled{opacity:.35; cursor:default;}
+  .file input{display:none;}
+  .pos{font-size:.78rem; color:var(--sub); font-variant-numeric:tabular-nums; min-width:5.5em; text-align:center;}
+  .caps{display:flex; gap:8px; margin-top:12px;}
+  .caps input{flex:1; min-width:0; background:var(--panel); border:1px solid var(--line); color:var(--fg);
+              font:inherit; font-size:.82rem; padding:10px 12px; border-radius:9px;}
+  .hint{font-size:.74rem; color:var(--sub); text-align:center; line-height:1.8; margin:14px 0 0;}
+  kbd{background:var(--panel); border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:.72rem;}
+  @media (prefers-reduced-motion: reduce){ .stage{filter:none;} }
+</style>
+<body>
+
+<h1>めくるアルバム</h1>
+
+<div class="wrap">
+  <div class="book" id="book">
+    <div class="stage" id="stage">
+      <div class="face l" id="baseL"></div>
+      <div class="face r" id="baseR"></div>
+      <div class="gutter"></div>
+      <div class="leaf" id="leaf">
+        <div class="face front" id="faceF"></div>
+        <div class="face back"  id="faceB"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="caps">
+    <input id="capL" placeholder="左ページの文字">
+    <input id="capR" placeholder="右ページの文字">
+  </div>
+
+  <div class="ctl">
+    <button id="prev">← 戻る</button>
+    <span class="pos" id="pos">1 / 10</span>
+    <button id="next" class="main">めくる →</button>
+    <button id="vert" aria-pressed="false">縦書き</button>
+    <!-- @@PICKER@@ -->
+    <label class="file">画像を選ぶ<input type="file" id="pick" accept="image/*" multiple></label>
+    <!-- @@END_PICKER@@ -->
+  </div>
+
+  <!-- @@HINT@@ -->
+  <p class="hint">
+    紙を<b>ドラッグ</b>してもめくれるよ。<kbd>←</kbd><kbd>→</kbd> でも動く。<br>
+    文字は入力するとその場でページに乗るよ。全部この1ファイルだけで動いてる。
+  </p>
+  <!-- @@END_HINT@@ -->
+</div>
+
+<script>
+/* =====================================================================
+   本をめくる表現を CSS 3D で作る。外部ライブラリなし・単一HTML。
+   要点:
+   - perspective は器(.book)に置く。紙(.leaf)に置くと遠近が破綻する
+   - 紙は「表=いまの右ページ / 裏=次の左ページ」の2面。backface-visibility で切り替える
+   - 3D の入れ子は container → leaf → face の3段まで。深くすると Safari が平坦化する
+   - 紙は常に最前面(z-index)。90度をまたぐ瞬間に本の下へ潜るのが定番の失敗
+   - ページの中身は要素を作り直さず src/textContent を差し替える。押下中に
+     イベントターゲットを DOM から外すと Chromium が pointercancel を飛ばし、
+     ドラッグが即座に途切れる
+   ===================================================================== */
+
+const $ = s => document.querySelector(s);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+let pages = [];        // 画像URL。1要素 = 1ページ
+let caps  = [];        // ページに載せる文字
+let idx = 0;           // 見開きでは左ページ番号(偶数)、単ページでは表示中のページ番号
+let single = false;
+let angle = 0;         // 0 〜 -180
+let anim = null, drag = null;
+
+/* ---------- 面の内部構造を一度だけ作る ---------- */
+const FACE = '<img alt=""><div class="blank"></div><div class="cap"></div><span class="no"></span>';
+for (const id of ['baseL','baseR','faceF','faceB']) {
+  $('#'+id).insertAdjacentHTML('afterbegin', FACE);
+}
+for (const id of ['faceF','faceB']) {
+  $('#'+id).insertAdjacentHTML('beforeend', '<div class="shade"></div>');
+}
+
+/* ---------- サンプル画像 ---------- */
+function sample(n) {
+  const c = document.createElement('canvas');
+  c.width = 800; c.height = 1200;
+  const x = c.getContext('2d');
+  const hue = (n * 37) % 360;
+  const g = x.createLinearGradient(0, 0, 800, 1200);
+  g.addColorStop(0, `hsl(${hue} 62% 72%)`);
+  g.addColorStop(1, `hsl(${(hue + 48) % 360} 58% 46%)`);
+  x.fillStyle = g; x.fillRect(0, 0, 800, 1200);
+  x.globalAlpha = .18; x.fillStyle = '#fff';
+  for (let i = 0; i < 5; i++) { x.beginPath(); x.arc(140 + i*140, 300 + (i%3)*300, 90 + i*18, 0, 7); x.fill(); }
+  x.globalAlpha = 1;
+  x.fillStyle = '#ffffffcc'; x.font = '700 190px -apple-system, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(String(n + 1), 400, 560);
+  return c.toDataURL('image/jpeg', .82);
+}
+/* @@ALBUM_DATA@@ */
+pages = Array.from({ length: 10 }, (_, i) => sample(i));
+caps  = ['はじまりの朝', '', '', '海まで歩いた', '', '', '', '', '', 'またここに来よう'];
+/* @@END_ALBUM_DATA@@ */
+
+/* ---------- ページの中身を差し替える（要素は作り直さない） ---------- */
+function fill(face, i) {
+  const img = face.querySelector('img');
+  const blank = face.querySelector('.blank');
+  const no = face.querySelector('.no');
+  const cap = face.querySelector('.cap');
+  const ok = i >= 0 && i < pages.length;
+  img.style.display = ok ? '' : 'none';
+  blank.style.display = ok ? 'none' : '';
+  if (ok && img.getAttribute('src') !== pages[i]) img.src = pages[i];
+  no.textContent = ok ? String(i + 1) : '';
+  const text = ok ? (caps[i] || '') : '';
+  cap.textContent = text;
+  cap.style.display = text ? '' : 'none';
+  face.dataset.page = ok ? i : '';
+}
+
+// 次にめくる絵を先に読んでおく。読めていないと白紙をめくることになる
+function preload(...idxs) {
+  for (const i of idxs) {
+    if (i < 0 || i >= pages.length) continue;
+    const img = new Image(); img.src = pages[i];
+    img.decode?.().catch(() => {});
+  }
+}
+
+function render() {
+  if (single) fill($('#baseR'), idx);
+  else { fill($('#baseL'), idx); fill($('#baseR'), idx + 1); }
+  const last = Math.min(idx + 2, pages.length);
+  $('#pos').textContent = single || last === idx + 1      // 末尾が1ページだけのとき
+    ? `${idx + 1} / ${pages.length}`
+    : `${idx + 1}-${last} / ${pages.length}`;
+  $('#prev').disabled = idx <= 0;
+  $('#next').disabled = idx + (single ? 1 : 2) >= pages.length;
+  syncCapInputs();
+  preload(idx + 2, idx + 3, idx - 1, idx - 2);
+}
+
+/* ---------- 文字の入力 ---------- */
+function syncCapInputs() {
+  $('#capL').style.display = single ? 'none' : '';
+  $('#capL').value = caps[idx] || '';
+  $('#capR').value = (single ? caps[idx] : caps[idx + 1]) || '';
+  $('#capR').placeholder = single ? 'このページの文字' : '右ページの文字';
+}
+$('#capL').oninput = e => { caps[idx] = e.target.value; fill($('#baseL'), idx); };
+$('#capR').oninput = e => {
+  const i = single ? idx : idx + 1;
+  caps[i] = e.target.value; fill($('#baseR'), i);
+};
+$('#vert').onclick = () => {
+  const on = document.body.classList.toggle('vertical');
+  $('#vert').setAttribute('aria-pressed', String(on));
+};
+
+/* ---------- 角度の反映 ---------- */
+// テストから直接叩けるようにしてある（時間任せだとアニメーションと競争になる）
+function setAngle(deg) {
+  angle = clamp(deg, -180, 0);
+  document.documentElement.style.setProperty('--a', angle);
+  const lift = Math.sin((Math.abs(angle) / 180) * Math.PI);   // 90度付近で最大
+  const v = (0.15 + lift * 0.85).toFixed(3);
+  $('#faceF').querySelector('.shade').style.opacity = v;
+  $('#faceB').querySelector('.shade').style.opacity = v;
+}
+window.setAngle = setAngle;
+
+/* ---------- めくり ---------- */
+const STEP = () => single ? 1 : 2;
+
+// dir: +1 進む / -1 戻る。紙の表裏と、紙の下に見える面をここで組む
+function armLeaf(dir) {
+  if (dir > 0) {
+    if (single) { fill($('#faceF'), idx); fill($('#faceB'), idx + 1); fill($('#baseR'), idx + 2); }
+    else {
+      fill($('#faceF'), idx + 1);   // 表 = いまの右ページ
+      fill($('#faceB'), idx + 2);   // 裏 = 次の見開きの左ページ
+      fill($('#baseL'), idx);
+      fill($('#baseR'), idx + 3);   // 紙の下には次の見開きの右ページ
+    }
+  } else {
+    if (single) { fill($('#faceF'), idx - 1); fill($('#faceB'), idx); fill($('#baseR'), idx + 1); }
+    else {
+      fill($('#faceF'), idx - 1);   // 表 = 前の見開きの右ページ
+      fill($('#faceB'), idx);       // 裏 = いまの左ページ
+      fill($('#baseL'), idx - 2);
+      fill($('#baseR'), idx + 1);
+    }
+  }
+  $('#leaf').dataset.on = '';
+}
+
+function land(dir) {
+  // 紙が全面を覆っている状態で下の見開きを差し替えるので、切り替わりは見えない
+  idx = clamp(idx + (dir > 0 ? STEP() : -STEP()), 0, Math.max(0, pages.length - 1));
+  if (!single && idx % 2) idx -= 1;
+  render();
+  delete $('#leaf').dataset.on;
+  setAngle(0);
+}
+
+const easeInOut = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+
+function animateTo(target, onDone) {
+  cancelAnimationFrame(anim);
+  const from = angle, dist = target - from;
+  const dur = reduceMotion ? 1 : 260 + Math.abs(dist) * 1.6;
+  const t0 = performance.now();
+  const step = now => {
+    const p = clamp((now - t0) / dur, 0, 1);
+    setAngle(from + dist * easeInOut(p));
+    if (p < 1) anim = requestAnimationFrame(step);
+    else onDone?.();
+  };
+  anim = requestAnimationFrame(step);
+}
+
+function abort() { delete $('#leaf').dataset.on; setAngle(0); render(); }
+
+function flip(dir) {
+  if (drag || $('#leaf').dataset.on !== undefined) return;
+  const s = STEP();
+  if (dir > 0 && idx + s >= pages.length) return;
+  if (dir < 0 && idx - s < 0) return;
+  armLeaf(dir);
+  setAngle(dir > 0 ? 0 : -180);
+  animateTo(dir > 0 ? -180 : 0, () => land(dir));
+}
+
+$('#next').onclick = () => flip(1);
+$('#prev').onclick = () => flip(-1);
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') flip(1);
+  if (e.key === 'ArrowLeft') flip(-1);
+});
+
+/* ---------- ドラッグでめくる ---------- */
+// img はブラウザ標準のドラッグ対象。放っておくと HTML5 ドラッグが始まり、
+// Chromium が pointercancel を投げてめくり操作が即座に打ち切られる。
+$('#stage').addEventListener('dragstart', e => e.preventDefault());
+$('#stage').addEventListener('pointerdown', e => {
+  if (drag || $('#leaf').dataset.on !== undefined) return;
+  const rect = $('#stage').getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  // 右側を掴めば進む、左側なら戻る
+  const fwd = single ? x > rect.width * .35 : x > rect.width / 2;
+  const s = STEP();
+  if (fwd && idx + s >= pages.length) return;
+  if (!fwd && idx - s < 0) return;
+  cancelAnimationFrame(anim);
+  armLeaf(fwd ? 1 : -1);
+  setAngle(fwd ? 0 : -180);
+  drag = { dir: fwd ? 1 : -1, x0: e.clientX, w: single ? rect.width : rect.width / 2, base: fwd ? 0 : -180 };
+});
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  setAngle(drag.base + ((e.clientX - drag.x0) / drag.w) * 180);
+});
+function endDrag(cancelled) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  const done = !cancelled && (d.dir > 0 ? angle < -90 : angle > -90);   // 半分を越えたら送り出す
+  if (done) animateTo(d.dir > 0 ? -180 : 0, () => land(d.dir));
+  else animateTo(d.base, abort);
+}
+addEventListener('pointerup', () => endDrag(false));
+addEventListener('pointercancel', () => endDrag(true));
+
+/* ---------- 画像の差し替え ---------- */
+/* @@PICKER_JS@@ */
+$('#pick').onchange = e => {
+  const files = [...e.target.files].filter(f => f.type.startsWith('image/'));
+  if (!files.length) return;
+  pages.forEach(u => u.startsWith('blob:') && URL.revokeObjectURL(u));
+  pages = files.map(f => URL.createObjectURL(f));
+  caps = files.map(() => '');
+  idx = 0; setAngle(0); delete $('#leaf').dataset.on; render();
+};
+/* @@END_PICKER_JS@@ */
+
+/* ---------- 画面幅で見開き/単ページを切り替える ---------- */
+const mq = matchMedia('(max-width: 640px)');
+function applyMode(first) {
+  const was = single;
+  single = mq.matches;
+  if (first || was !== single) {
+    document.body.classList.toggle('single', single);
+    if (!single && idx % 2) idx -= 1;
+    setAngle(0); delete $('#leaf').dataset.on;
+    render();
+  }
+}
+mq.addEventListener('change', () => applyMode(false));
+applyMode(true);
+preload(0, 1, 2, 3);
+</script>

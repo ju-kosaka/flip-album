@@ -1,0 +1,775 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#111318">
+<title>その場でvlog</title>
+<style>
+  :root{
+    --bg:#111318; --panel:#1b1f27; --line:#2c313c; --fg:#e8eaf0; --sub:#9aa3b2;
+    --accent:#ff5a7a; --ok:#3ddc84;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{margin:0; background:var(--bg); color:var(--fg); font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;
+       display:flex; flex-direction:column; overscroll-behavior:none;}
+  header{width:100%; max-width:760px; margin-inline:auto;
+         padding:calc(env(safe-area-inset-top) + 10px) 14px 10px; display:flex; align-items:center; gap:12px; border-bottom:1px solid var(--line);}
+  header h1{font-size:.95rem; margin:0; font-weight:700; letter-spacing:.04em;}
+  header .privacy{font-size:.68rem; color:var(--sub); margin-left:auto; text-align:right; line-height:1.3;}
+  nav{display:flex; width:100%; max-width:760px; margin-inline:auto;
+       border-bottom:1px solid var(--line); background:var(--panel);}
+  nav button{flex:1; background:none; border:none; color:var(--sub); font:inherit; font-size:.85rem;
+             padding:12px 4px; border-bottom:2px solid transparent; cursor:pointer;}
+  nav button[aria-selected="true"]{color:var(--fg); border-bottom-color:var(--accent); font-weight:700;}
+  main{flex:1; overflow:auto; -webkit-overflow-scrolling:touch;}
+  section{display:none; padding:14px; padding-bottom:calc(env(safe-area-inset-bottom) + 24px);
+           max-width:760px; margin-inline:auto;}
+  section[data-active]{display:block;}
+  .stage{position:relative; background:#000; border-radius:12px; overflow:hidden; aspect-ratio:16/9;}
+  .stage.portrait{aspect-ratio:9/16; max-width:min(100%,340px); margin-inline:auto;}
+  .stage.square{aspect-ratio:1/1; max-width:min(100%,420px); margin-inline:auto;}
+  .stage video,.stage canvas{width:100%; height:100%; object-fit:cover; display:block;}
+  .rec{position:absolute; top:10px; left:10px; display:none; align-items:center; gap:6px;
+       background:#000a; padding:5px 10px; border-radius:99px; font-size:.75rem; font-variant-numeric:tabular-nums;}
+  .rec[data-on]{display:flex;}
+  .rec i{width:9px; height:9px; border-radius:50%; background:var(--accent); animation:blink 1s steps(2) infinite;}
+  @keyframes blink{50%{opacity:.2}}
+  .modes{display:flex; gap:8px; justify-content:center; margin:14px 0 10px;}
+  .modes button{flex:0 1 110px; background:var(--panel); border:1px solid var(--line); color:var(--sub);
+                font:inherit; font-size:.82rem; padding:9px 6px; border-radius:99px; cursor:pointer;}
+  .modes button[aria-pressed="true"]{color:var(--fg); border-color:var(--accent); background:#ff5a7a1f; font-weight:700;}
+  .shutter{display:flex; align-items:center; justify-content:center; gap:14px; margin:6px 0 4px;}
+  .shutter .side{flex:1 1 0; display:flex;}
+  .shutter .side.l{justify-content:flex-end;} .shutter .side.r{justify-content:flex-start;}
+  .shutter .big{width:70px; height:70px; border-radius:50%; border:4px solid #fff3; background:var(--accent);
+                cursor:pointer; display:grid; place-items:center; color:#fff; font-size:1.5rem;}
+  .shutter .big[data-recording]{background:#fff; color:var(--accent); border-color:var(--accent);}
+  .shutter .big:disabled{opacity:.35;}
+  .mini{background:var(--panel); border:1px solid var(--line); color:var(--fg); font:inherit; font-size:.8rem;
+        padding:9px 14px; border-radius:8px; cursor:pointer;}
+  .mini:disabled{opacity:.35; cursor:default;}
+  .hint{font-size:.75rem; color:var(--sub); text-align:center; margin:10px 0 0; line-height:1.6;}
+  .clips{display:flex; flex-direction:column; gap:10px; margin-top:4px;}
+  .clip{display:flex; gap:10px; background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px;}
+  .clip .thumb{width:76px; height:76px; flex:none; border-radius:8px; background:#000; object-fit:cover;
+               display:grid; place-items:center; font-size:1.6rem; color:var(--sub);}
+  .clip .body{flex:1; min-width:0; display:flex; flex-direction:column; gap:6px;}
+  .clip .meta{font-size:.72rem; color:var(--sub); display:flex; gap:8px; flex-wrap:wrap;}
+  .clip input[type=text]{width:100%; background:#0e1116; border:1px solid var(--line); color:var(--fg);
+                         font:inherit; font-size:.8rem; padding:6px 8px; border-radius:6px;}
+  .clip .acts{display:flex; gap:6px;}
+  .clip .acts button{background:#0e1116; border:1px solid var(--line); color:var(--sub); font:inherit;
+                     font-size:.75rem; padding:5px 9px; border-radius:6px; cursor:pointer;}
+  .clip .acts button.del{color:var(--accent);}
+  .empty{color:var(--sub); font-size:.82rem; text-align:center; padding:40px 10px; line-height:1.8;}
+  .field{display:flex; align-items:center; gap:10px; margin:12px 0; font-size:.8rem; color:var(--sub); flex-wrap:wrap;}
+  .field input[type=range]{min-width:90px;}
+  .field input[type=range]{flex:1;}
+  .field select{background:var(--panel); border:1px solid var(--line); color:var(--fg); font:inherit;
+                font-size:.8rem; padding:6px 8px; border-radius:6px;}
+  .bar{height:4px; background:var(--line); border-radius:99px; overflow:hidden; margin:10px 0;}
+  .bar i{display:block; height:100%; width:0; background:var(--accent); transition:width .1s linear;}
+  .actions{display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;}
+  .actions button{flex:1 1 130px; background:var(--accent); border:none; color:#fff; font:inherit; font-weight:700;
+                  font-size:.85rem; padding:13px; border-radius:10px; cursor:pointer;}
+  .actions button.sub{background:var(--panel); border:1px solid var(--line); color:var(--fg); font-weight:400;}
+  .actions button:disabled{opacity:.35; cursor:default;}
+  .note{font-size:.72rem; color:var(--sub); line-height:1.7; margin-top:14px; padding-top:12px; border-top:1px solid var(--line);}
+  .toast{position:fixed; left:50%; bottom:calc(env(safe-area-inset-bottom) + 20px); transform:translateX(-50%);
+         background:#000d; border:1px solid var(--line); padding:10px 16px; border-radius:99px; font-size:.8rem;
+         opacity:0; pointer-events:none; transition:opacity .2s; max-width:90vw; text-align:center; z-index:50;}
+  .toast[data-on]{opacity:1;}
+</style>
+<body>
+
+<header>
+  <h1>その場で vlog</h1>
+  <div class="privacy">撮ったものは端末の外に出ないよ<br>（サーバーにも送らない）</div>
+</header>
+
+<nav>
+  <button id="tab-shoot" aria-selected="true">撮る</button>
+  <button id="tab-clips" aria-selected="false">素材 <span id="clipCount"></span></button>
+  <button id="tab-play"  aria-selected="false">完成</button>
+</nav>
+
+<main>
+  <!-- ============ 撮る ============ -->
+  <section id="sec-shoot" data-active>
+    <div class="stage" id="camStage">
+      <video id="preview" playsinline muted autoplay></video>
+      <div class="rec" id="recBadge"><i></i><span id="recTime">0.0</span></div>
+    </div>
+
+    <div class="modes">
+      <button data-mode="photo" aria-pressed="true">📷 写真</button>
+      <button data-mode="video" aria-pressed="false">🎬 動画</button>
+      <button data-mode="audio" aria-pressed="false">🎙 声</button>
+    </div>
+
+    <div class="shutter">
+      <div class="side l"><button class="mini" id="btnFlip" disabled>切替</button></div>
+      <button class="big" id="btnShutter" disabled>●</button>
+      <div class="side r"><button class="mini" id="btnStartCam">カメラ開始</button></div>
+    </div>
+    <p class="hint" id="shootHint">「カメラ開始」を押すと、カメラとマイクの許可を聞かれるよ。</p>
+  </section>
+
+  <!-- ============ 素材 ============ -->
+  <section id="sec-clips">
+    <div id="clipList" class="clips"></div>
+    <p class="empty" id="clipEmpty">まだ素材がないよ。<br>「撮る」で写真・動画・声を集めてきて♡</p>
+  </section>
+
+  <!-- ============ 完成 ============ -->
+  <section id="sec-play">
+    <div class="stage" id="outStage">
+      <canvas id="out"></canvas>
+      <div class="rec" id="expBadge"><i></i><span>書き出し中</span></div>
+    </div>
+    <div class="bar"><i id="progress"></i></div>
+    <div class="field">
+      <span id="timeLabel">0.0 / 0.0 秒</span>
+      <span style="margin-left:auto">向き</span>
+      <select id="orient">
+        <option value="auto">自動</option>
+        <option value="landscape">横 16:9</option>
+        <option value="portrait">縦 9:16</option>
+        <option value="square">正方形</option>
+      </select>
+    </div>
+    <div class="field">
+      <span>写真1枚の秒数</span>
+      <input type="range" id="photoDur" min="1.5" max="6" step="0.5" value="3">
+      <span id="photoDurLabel">3.0秒</span>
+    </div>
+    <div class="field">
+      <span>動画の音を下げる</span>
+      <input type="range" id="ducking" min="0" max="100" step="5" value="70">
+      <span id="duckLabel">70%</span>
+    </div>
+
+    <div class="actions">
+      <button id="btnPlay">▶ 再生</button>
+      <button id="btnExport" class="sub">動画として書き出す</button>
+      <button id="btnSave" class="sub" disabled>保存・共有</button>
+    </div>
+
+    <p class="note" id="outNote"></p>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+/* =====================================================================
+   その場で vlog — バックエンドなし・外部ライブラリなしの単一HTML。
+   撮った素材は clips[] にだけ乗る。ページを閉じれば消える（永続化しない）。
+   書き出したファイルだけが手元に残る成果物、という設計。
+   ===================================================================== */
+
+const $ = s => document.querySelector(s);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+
+const S = {
+  clips: [],            // {id, kind, blob, url, dur, w, h, caption, el, buffer, thumbUrl}
+  mode: 'photo',
+  facing: 'user',
+  stream: null,
+  ac: null,             // AudioContext（再生と書き出しで共用）
+  master: null,
+  recDest: null,        // 書き出し用 MediaStreamDestination
+  elSources: new Map(), // video要素 -> MediaElementAudioSourceNode（要素につき1回しか作れない）
+  playing: false,
+  exporting: false,
+  lastOutput: null,     // {blob, ext}
+  wakeLock: null,
+};
+
+let seq = 0;
+const toast = (m, ms=2200) => {
+  const t = $('#toast'); t.textContent = m; t.dataset.on = '';
+  clearTimeout(toast._t); toast._t = setTimeout(() => delete t.dataset.on, ms);
+};
+
+/* ---------- タブ ---------- */
+for (const key of ['shoot','clips','play']) {
+  $('#tab-'+key).onclick = () => {
+    for (const k of ['shoot','clips','play']) {
+      $('#tab-'+k).setAttribute('aria-selected', String(k === key));
+      const sec = $('#sec-'+k);
+      if (k === key) sec.setAttribute('data-active',''); else sec.removeAttribute('data-active');
+    }
+    if (key === 'play') { stopPlayback(); layoutStage(); renderFrameAt(0); updateTimeLabel(0); }
+  };
+}
+
+/* ---------- モード ---------- */
+for (const b of document.querySelectorAll('.modes button')) {
+  b.onclick = () => {
+    if (S.recorder) return;
+    S.mode = b.dataset.mode;
+    for (const o of document.querySelectorAll('.modes button'))
+      o.setAttribute('aria-pressed', String(o === b));
+    $('#btnShutter').textContent = S.mode === 'photo' ? '●' : S.mode === 'video' ? '▶' : '🎙';
+    $('#shootHint').textContent = S.mode === 'photo' ? 'シャッターで1枚。あとで自動でゆっくりズームがかかるよ。'
+      : S.mode === 'video' ? '押すと録画開始、もう一度押すと停止。'
+      : '押すと録音開始。声は写真の上に重なるナレーションとして使われるよ。';
+  };
+}
+
+/* ---------- カメラ ---------- */
+$('#btnStartCam').onclick = async () => {
+  try {
+    S.stream?.getTracks().forEach(t => t.stop());
+    S.stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: S.facing, width:{ideal:1280}, height:{ideal:720} },
+      audio: { echoCancellation:true, noiseSuppression:true },
+    });
+    const pv = $('#preview');
+    pv.srcObject = S.stream;
+    pv.onloadedmetadata = () => {
+      // 縦持ちのスマホでプレビューが横長に切れないよう、実映像の比率に合わせる
+      if (pv.videoWidth) $('#camStage').style.aspectRatio = `${pv.videoWidth} / ${pv.videoHeight}`;
+    };
+    $('#btnShutter').disabled = false;
+    $('#btnFlip').disabled = false;
+    $('#btnStartCam').textContent = 'カメラ再取得';
+    $('#shootHint').textContent = '準備できたよ。撮っていこ♡';
+  } catch (e) {
+    toast(e.name === 'NotAllowedError' ? 'カメラ／マイクの許可が要るの...' : ('取得できなかった: ' + e.name), 3500);
+  }
+};
+
+$('#btnFlip').onclick = async () => {
+  S.facing = S.facing === 'user' ? 'environment' : 'user';
+  await $('#btnStartCam').onclick();
+};
+
+/* ---------- 撮影 ---------- */
+$('#btnShutter').onclick = () => {
+  if (S.recorder) return stopRecording();
+  if (S.mode === 'photo') return takePhoto();
+  startRecording(S.mode);
+};
+
+function takePhoto() {
+  const v = $('#preview');
+  if (!v.videoWidth) return toast('まだ映像が来てないよ');
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth; c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  c.toBlob(blob => {
+    const url = URL.createObjectURL(blob);
+    const img = new Image();
+    img.onload = () => addClip({ kind:'photo', blob, url, dur:+$('#photoDur').value,
+                                 w:c.width, h:c.height, el:img, thumbUrl:url });
+    img.src = url;
+  }, 'image/jpeg', 0.92);
+  flash();
+}
+
+function flash() {
+  const s = $('#camStage');
+  s.animate([{filter:'brightness(3)'},{filter:'brightness(1)'}], {duration:180});
+}
+
+function pickMime(kind) {
+  // iOS は mp4 しか出さない／Chrome は webm も mp4 も出す。実機で決まるので毎回問い合わせる。
+  const cands = kind === 'audio'
+    ? ['audio/mp4','audio/mp4;codecs=mp4a.40.2','audio/webm;codecs=opus','audio/webm']
+    : ['video/mp4;codecs=avc1.42E01E,mp4a.40.2','video/mp4','video/webm;codecs=vp9,opus','video/webm;codecs=vp8,opus','video/webm'];
+  return cands.find(m => MediaRecorder.isTypeSupported(m)) || '';
+}
+
+function startRecording(kind) {
+  const mime = pickMime(kind);
+  if (!mime) return toast('この端末は録画/録音に対応してないみたい...', 3500);
+  const src = kind === 'audio'
+    ? new MediaStream(S.stream.getAudioTracks())
+    : S.stream;
+  let rec;
+  try { rec = new MediaRecorder(src, { mimeType: mime }); }
+  catch (e) { return toast('録画を開始できなかった: ' + e.name, 3500); }
+
+  const chunks = [], t0 = performance.now();
+  rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+  rec.onstop = async () => {
+    releaseWakeLock();
+    const blob = new Blob(chunks, { type: mime });
+    const wall = (performance.now() - t0) / 1000;
+    if (blob.size === 0) return toast('録れてなかった...もう一度試して');
+    if (kind === 'audio') await addAudioClip(blob, wall);
+    else await addVideoClip(blob, wall);
+  };
+  rec.start(200);
+  S.recorder = rec;
+  requestWakeLock();
+  $('#btnShutter').dataset.recording = '';
+  $('#btnShutter').textContent = '■';
+  $('#recBadge').dataset.on = '';
+  S.recTimer = setInterval(() => {
+    $('#recTime').textContent = ((performance.now() - t0) / 1000).toFixed(1);
+  }, 100);
+}
+
+function stopRecording() {
+  S.recorder?.state !== 'inactive' && S.recorder.stop();
+  S.recorder = null;
+  clearInterval(S.recTimer);
+  delete $('#btnShutter').dataset.recording;
+  $('#btnShutter').textContent = S.mode === 'video' ? '▶' : '🎙';
+  delete $('#recBadge').dataset.on;
+}
+
+async function addVideoClip(blob, wallSec) {
+  const url = URL.createObjectURL(blob);
+  const el = document.createElement('video');
+  el.playsInline = true; el.preload = 'auto'; el.src = url;
+  const meta = await new Promise(res => {
+    const to = setTimeout(() => res(null), 4000);
+    el.onloadedmetadata = () => { clearTimeout(to); res({ d: el.duration, w: el.videoWidth, h: el.videoHeight }); };
+    el.onerror = () => { clearTimeout(to); res(null); };
+  });
+  // webm は duration が Infinity で返ることがあるので、実測の録画時間を使う
+  const d = meta && isFinite(meta.duration) ? meta.duration
+          : meta && isFinite(meta.d) ? meta.d : wallSec;
+  addClip({ kind:'video', blob, url, dur: Math.max(0.4, d), w: meta?.w || 1280, h: meta?.h || 720, el });
+}
+
+async function addAudioClip(blob, wallSec) {
+  const url = URL.createObjectURL(blob);
+  const el = Object.assign(new Audio(url), { preload:'auto' });
+  let buffer = null, dur = wallSec;
+  try {
+    const ac = ensureAudio();
+    buffer = await ac.decodeAudioData(await blob.arrayBuffer());
+    dur = buffer.duration;
+  } catch (e) {
+    // デコードできない形式なら audio 要素で鳴らす経路にフォールバックする
+    console.warn('decodeAudioData 失敗', e);
+  }
+  addClip({ kind:'audio', blob, url, dur, buffer, el });
+}
+
+function addClip(c) {
+  c.id = ++seq;
+  c.caption = c.caption || '';
+  S.clips.push(c);
+  renderClips();
+  toast(c.kind === 'photo' ? '写真を追加したよ' : c.kind === 'video' ? `動画 ${c.dur.toFixed(1)}秒を追加` : `声 ${c.dur.toFixed(1)}秒を追加`);
+}
+
+/* ---------- 素材一覧 ---------- */
+function renderClips() {
+  const list = $('#clipList');
+  $('#clipCount').textContent = S.clips.length ? `(${S.clips.length})` : '';
+  $('#clipEmpty').style.display = S.clips.length ? 'none' : '';
+  list.innerHTML = '';
+  S.clips.forEach((c, i) => {
+    const el = document.createElement('div');
+    el.className = 'clip';
+    const icon = c.kind === 'photo' ? '📷' : c.kind === 'video' ? '🎬' : '🎙';
+    const thumb = c.kind === 'photo'
+      ? `<img class="thumb" src="${c.thumbUrl}" alt="">`
+      : `<div class="thumb">${icon}</div>`;
+    el.innerHTML = `
+      ${thumb}
+      <div class="body">
+        <div class="meta"><span>${icon} ${i+1}番目</span><span>${(c.kind==='photo' ? +$('#photoDur').value : c.dur).toFixed(1)}秒</span>${c.w?`<span>${c.w}x${c.h}</span>`:''}</div>
+        <input type="text" placeholder="${c.kind==='audio'?'この声のメモ（字幕には出ない）':'字幕を入れる（空欄でもOK）'}" value="${c.caption.replace(/"/g,'&quot;')}">
+        <div class="acts">
+          <button data-a="up" ${i===0?'disabled':''}>↑</button>
+          <button data-a="down" ${i===S.clips.length-1?'disabled':''}>↓</button>
+          <button data-a="del" class="del">削除</button>
+        </div>
+      </div>`;
+    el.querySelector('input').oninput = e => { c.caption = e.target.value; };
+    el.querySelector('[data-a=up]').onclick = () => { [S.clips[i-1], S.clips[i]] = [S.clips[i], S.clips[i-1]]; renderClips(); };
+    el.querySelector('[data-a=down]').onclick = () => { [S.clips[i+1], S.clips[i]] = [S.clips[i], S.clips[i+1]]; renderClips(); };
+    el.querySelector('[data-a=del]').onclick = () => {
+      URL.revokeObjectURL(c.url);
+      S.clips.splice(i,1); renderClips(); toast('削除したよ');
+    };
+    list.appendChild(el);
+  });
+}
+
+/* =====================================================================
+   タイムライン構築
+   映像トラック = 写真/動画を撮った順に。音声トラック = 録音を撮った順に。
+   声の方が長ければ、写真の表示時間を伸ばして尺を合わせる（動画は伸ばせない）。
+   ===================================================================== */
+function buildTimeline() {
+  const photoDur = +$('#photoDur').value;
+  const visual = S.clips.filter(c => c.kind !== 'audio');
+  const voice  = S.clips.filter(c => c.kind === 'audio');
+
+  const items = visual.map(c => ({ clip:c, dur: c.kind === 'photo' ? photoDur : c.dur }));
+  let visualTotal = items.reduce((s,i) => s + i.dur, 0);
+  const voiceTotal = voice.reduce((s,c) => s + c.dur, 0);
+
+  // 声が余るぶんは写真に配分する。写真が無ければ最後の絵を保持して埋める。
+  if (voiceTotal > visualTotal) {
+    const photos = items.filter(i => i.clip.kind === 'photo');
+    const gap = voiceTotal - visualTotal;
+    if (photos.length) {
+      const add = gap / photos.length;
+      photos.forEach(i => i.dur += add);
+    } else if (items.length) {
+      items[items.length-1].dur += gap;
+    }
+    visualTotal = items.reduce((s,i) => s + i.dur, 0);
+  }
+
+  let t = 0;
+  for (const i of items) { i.start = t; t += i.dur; i.end = t; }
+  let vt = 0;
+  const voices = voice.map(c => { const v = { clip:c, start:vt, dur:c.dur }; vt += c.dur; return v; });
+
+  return { items, voices, total: Math.max(visualTotal, voiceTotal, 0.1) };
+}
+
+/* ---------- 出力キャンバス ---------- */
+function outSize() {
+  let o = $('#orient').value;
+  if (o === 'auto') {
+    const first = S.clips.find(c => c.kind !== 'audio');
+    o = !first ? 'landscape' : first.w >= first.h ? 'landscape' : 'portrait';
+  }
+  return o === 'portrait' ? [720,1280] : o === 'square' ? [960,960] : [1280,720];
+}
+
+function layoutStage() {
+  const [w,h] = outSize();
+  const c = $('#out');
+  c.width = w; c.height = h;
+  const st = $('#outStage');
+  st.classList.toggle('portrait', h > w);
+  st.classList.toggle('square', h === w);
+  // クロスフェード用の退避バッファも同じ寸法にする
+  prev.width = w; prev.height = h;
+}
+
+const prev = document.createElement('canvas');   // 直前クリップの最終フレーム
+const prevCtx = prev.getContext('2d');
+let prevValid = false;
+
+/* ---------- 描画 ---------- */
+const FADE = 0.35;   // クリップ境界のクロスフェード秒数
+
+function drawCover(ctx, src, sw, sh, W, H, zoom, panX, panY) {
+  if (!sw || !sh) return;
+  const scale = Math.max(W/sw, H/sh) * zoom;
+  const dw = sw*scale, dh = sh*scale;
+  ctx.drawImage(src, (W-dw)/2 + panX*(dw-W)/2, (H-dh)/2 + panY*(dh-H)/2, dw, dh);
+}
+
+function drawCaption(ctx, text, W, H) {
+  if (!text) return;
+  const fs = Math.round(H * 0.045);
+  ctx.font = `700 ${fs}px -apple-system, "Hiragino Sans", sans-serif`;
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  const y = H - Math.round(H*0.06);
+  const w = ctx.measureText(text).width;
+  ctx.fillStyle = 'rgba(0,0,0,.45)';
+  ctx.fillRect((W-w)/2 - fs*0.5, y - fs*1.25, w + fs, fs*1.55);
+  ctx.fillStyle = '#fff';
+  ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = fs*0.25;
+  ctx.fillText(text, W/2, y);
+  ctx.shadowBlur = 0;
+}
+
+let tl = null, curIndex = -1;
+
+function renderFrameAt(t, withFades = false) {
+  const ctx = $('#out').getContext('2d');
+  const [W,H] = [$('#out').width, $('#out').height];
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,W,H);
+  if (!tl) tl = buildTimeline();
+  if (!tl.items.length) {
+    ctx.fillStyle = '#5a6272';
+    ctx.font = `${Math.round(H*0.04)}px sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText('素材がまだないよ', W/2, H/2);
+    return;
+  }
+  const idx = Math.max(0, tl.items.findIndex(i => t < i.end));
+  const item = tl.items[idx === -1 ? tl.items.length-1 : idx];
+  const local = clamp(t - item.start, 0, item.dur);
+
+  // クリップが切り替わった瞬間に直前フレームを退避しておく
+  if (idx !== curIndex) {
+    if (curIndex >= 0) { prevCtx.drawImage($('#out'), 0, 0); prevValid = true; }
+    curIndex = idx;
+    if (item.clip.kind === 'video' && S.playing) {
+      try { item.clip.el.currentTime = 0; item.clip.el.play().catch(()=>{}); } catch {}
+    }
+  }
+
+  const c = item.clip;
+  if (c.kind === 'photo') {
+    // Ken Burns: id から向きを決めて、常に同じ絵は同じ動きになるようにする
+    const dir = c.id % 4;
+    const p = local / item.dur;
+    const zoom = 1.02 + p * 0.10;
+    const panX = (dir === 0 ? 1 : dir === 1 ? -1 : 0) * (p - 0.5) * 0.9;
+    const panY = (dir === 2 ? 1 : dir === 3 ? -1 : 0) * (p - 0.5) * 0.9;
+    drawCover(ctx, c.el, c.w, c.h, W, H, zoom, panX, panY);
+  } else {
+    const el = c.el;
+    if (S.playing && Math.abs(el.currentTime - local) > 0.35) {
+      try { el.currentTime = local; } catch {}
+    }
+    if (!S.playing) { try { if (Math.abs(el.currentTime - local) > 0.1) el.currentTime = local; } catch {} }
+    if (el.videoWidth) drawCover(ctx, el, el.videoWidth, el.videoHeight, W, H, 1, 0, 0);
+  }
+
+  // クロスフェード（直前クリップの最終フレームを上から薄く重ねる）
+  if (prevValid && local < FADE) {
+    ctx.globalAlpha = 1 - local / FADE;
+    ctx.drawImage(prev, 0, 0, W, H);
+    ctx.globalAlpha = 1;
+  }
+  // 冒頭と末尾のフェード。静止プレビューに効かせると t=0 が真っ黒になるので再生中だけ。
+  if (withFades) {
+    if (t < 0.4) { ctx.fillStyle = `rgba(0,0,0,${1 - t/0.4})`; ctx.fillRect(0,0,W,H); }
+    const rest = tl.total - t;
+    if (rest < 0.5) { ctx.fillStyle = `rgba(0,0,0,${clamp(1 - rest/0.5, 0, 1)})`; ctx.fillRect(0,0,W,H); }
+  }
+
+  drawCaption(ctx, c.caption, W, H);
+}
+
+/* ---------- 音声グラフ ---------- */
+function ensureAudio() {
+  if (!S.ac) {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    S.ac = new AC();
+    S.master = S.ac.createGain();
+    S.master.connect(S.ac.destination);
+    S.recDest = S.ac.createMediaStreamDestination();
+    S.master.connect(S.recDest);
+  }
+  return S.ac;
+}
+
+function sourceFor(el) {
+  // MediaElementSource は要素につき1回しか作れないのでキャッシュする
+  if (!S.elSources.has(el)) {
+    const n = S.ac.createMediaElementSource(el);
+    const g = S.ac.createGain();
+    n.connect(g).connect(S.master);
+    S.elSources.set(el, g);
+  }
+  return S.elSources.get(el);
+}
+
+/* ---------- 再生 ---------- */
+let raf = null, startAt = 0, scheduled = [], voiceTimers = [];
+
+function primeMedia() {
+  // iOS Safari は「ユーザー操作のコールスタック内で一度 play() された要素」しか
+  // 以後プログラムから再生できない。await をまたぐと解錠されないので、
+  // ボタンを押した同期フレームのうちに全部叩いておく。
+  for (const c of S.clips) {
+    const el = c.el;
+    if (!(el instanceof HTMLMediaElement)) continue;
+    try {
+      el.muted = true;
+      el.play()?.then(() => { el.pause(); try { el.currentTime = 0; } catch {} }).catch(()=>{});
+    } catch {}
+  }
+  try { ensureAudio().resume(); } catch {}
+}
+
+async function startPlayback(forExport=false) {
+  if (!S.clips.length) return toast('先に素材を撮ってきて♡');
+  stopPlayback();
+  layoutStage();
+  tl = buildTimeline();
+  curIndex = -1; prevValid = false;
+
+  const ac = ensureAudio();
+  await ac.resume();
+
+  const duck = 1 - (+$('#ducking').value / 100);
+  // 動画クリップの音量。声が同時に流れる区間では下げる。
+  for (const it of tl.items) {
+    if (it.clip.kind !== 'video') continue;
+    const g = sourceFor(it.clip.el);
+    const overlapped = tl.voices.some(v => v.start < it.end && (v.start + v.dur) > it.start);
+    g.gain.value = overlapped ? duck : 1;
+    it.clip.el.currentTime = 0;
+    it.clip.el.muted = false;
+  }
+
+  startAt = ac.currentTime;
+  scheduled = [];
+  voiceTimers.forEach(clearTimeout); voiceTimers = [];
+  for (const v of tl.voices) {
+    if (v.clip.buffer) {
+      const src = ac.createBufferSource();
+      src.buffer = v.clip.buffer;
+      const g = ac.createGain(); g.gain.value = 1;
+      src.connect(g).connect(S.master);
+      src.start(startAt + v.start);
+      scheduled.push(src);
+    } else {
+      // デコードできなかった録音は audio 要素で鳴らす
+      const el = v.clip.el;
+      const g = sourceFor(el);
+      g.gain.value = 1;
+      el.muted = false;   // 解錠のために muted にしてあるので戻す
+      voiceTimers.push(setTimeout(() => {
+        try { el.currentTime = 0; } catch {}
+        el.play().catch(()=>{});
+      }, v.start * 1000));
+      scheduled.push({ stop(){ el.pause(); } });
+    }
+  }
+
+  S.playing = true;
+  requestWakeLock();
+  $('#btnPlay').textContent = '■ 停止';
+
+  const tick = () => {
+    const t = S.ac.currentTime - startAt;
+    if (t >= tl.total) { onPlaybackEnd(forExport); return; }
+    renderFrameAt(t, true);
+    updateTimeLabel(t);
+    raf = requestAnimationFrame(tick);
+  };
+  raf = requestAnimationFrame(tick);
+}
+
+function updateTimeLabel(t) {
+  if (!tl) tl = buildTimeline();
+  $('#timeLabel').textContent = `${t.toFixed(1)} / ${tl.total.toFixed(1)} 秒`;
+  $('#progress').style.width = (100 * clamp(t / tl.total, 0, 1)) + '%';
+}
+
+function stopPlayback() {
+  cancelAnimationFrame(raf); raf = null;
+  S.playing = false;
+  for (const s of scheduled) { try { s.stop(); } catch {} }
+  scheduled = [];
+  voiceTimers.forEach(clearTimeout); voiceTimers = [];
+  for (const c of S.clips) if (c.kind === 'video') { try { c.el.pause(); } catch {} }
+  $('#btnPlay').textContent = '▶ 再生';
+  releaseWakeLock();
+}
+
+function onPlaybackEnd(forExport) {
+  renderFrameAt(tl.total - 0.001, true);
+  updateTimeLabel(tl.total);
+  stopPlayback();
+  if (forExport) finishExport();
+}
+
+$('#btnPlay').onclick = () => {
+  if (S.playing) return stopPlayback();
+  primeMedia();               // await より前・同期のうちに解錠する
+  startPlayback(false);
+};
+$('#photoDur').oninput = e => {
+  $('#photoDurLabel').textContent = (+e.target.value).toFixed(1)+'秒';
+  tl = null; updateTimeLabel(0); renderClips();
+};
+$('#ducking').oninput = e => { $('#duckLabel').textContent = e.target.value + '%'; };
+$('#orient').onchange = () => { layoutStage(); tl = null; renderFrameAt(0); };
+
+/* ---------- 書き出し ---------- */
+let exporter = null, exChunks = [];
+
+$('#btnExport').onclick = async () => {
+  if (S.exporting) return;
+  if (!S.clips.length) return toast('先に素材を撮ってきて♡');
+  primeMedia();               // 書き出しも同じ経路を通るので同様に解錠しておく
+  const mime = pickMime('video');
+  if (!mime) return toast('この端末では書き出せないみたい。再生なら動くよ', 4000);
+
+  layoutStage();
+  const ac = ensureAudio(); await ac.resume();
+  const canvasStream = $('#out').captureStream(30);
+  const mixed = new MediaStream([...canvasStream.getVideoTracks(), ...S.recDest.stream.getAudioTracks()]);
+
+  exChunks = [];
+  try { exporter = new MediaRecorder(mixed, { mimeType: mime, videoBitsPerSecond: 6_000_000 }); }
+  catch (e) { return toast('書き出しを開始できなかった: ' + e.name, 4000); }
+  exporter.ondataavailable = e => e.data.size && exChunks.push(e.data);
+  exporter.onstop = () => {
+    const ext = mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+    const blob = new Blob(exChunks, { type: mime.split(';')[0] });
+    S.lastOutput = { blob, ext };
+    $('#btnSave').disabled = false;
+    $('#outNote').textContent = `書き出したよ♡ ${ext.toUpperCase()} / ${(blob.size/1048576).toFixed(1)}MB。「保存・共有」で端末に残してね。`;
+    toast('書き出しできた♡');
+  };
+
+  S.exporting = true;
+  $('#expBadge').dataset.on = '';
+  $('#btnExport').disabled = true; $('#btnPlay').disabled = true;
+  exporter.start(500);
+  await startPlayback(true);
+};
+
+function finishExport() {
+  if (!exporter) return;
+  // 最後のフレームが確実に乗るよう、少しだけ待ってから閉じる
+  setTimeout(() => {
+    try { exporter.state !== 'inactive' && exporter.stop(); } catch {}
+    exporter = null;
+    S.exporting = false;
+    delete $('#expBadge').dataset.on;
+    $('#btnExport').disabled = false; $('#btnPlay').disabled = false;
+  }, 350);
+}
+
+$('#btnSave').onclick = async () => {
+  if (!S.lastOutput) return;
+  const { blob, ext } = S.lastOutput;
+  const name = `vlog-${new Date().toISOString().slice(0,19).replace(/[:T]/g,'')}.${ext}`;
+  const file = new File([blob], name, { type: blob.type });
+  try {
+    if (navigator.canShare?.({ files:[file] })) {
+      await navigator.share({ files:[file], title:'vlog' });
+      return;
+    }
+  } catch (e) {
+    if (e.name === 'AbortError') return;
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  toast('ダウンロードしたよ');
+};
+
+/* ---------- 画面が消えないように ---------- */
+async function requestWakeLock() {
+  try { S.wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+}
+function releaseWakeLock() {
+  try { S.wakeLock?.release(); } catch {}
+  S.wakeLock = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    if (S.recorder) { stopRecording(); toast('画面が切り替わったから録画を止めたよ'); }
+    if (S.playing) { stopPlayback(); if (S.exporting) finishExport(); }
+  }
+});
+window.addEventListener('pagehide', () => S.stream?.getTracks().forEach(t => t.stop()));
+
+/* ---------- 起動時 ---------- */
+layoutStage();
+renderClips();
+$('#outNote').textContent = 'すべて端末の中だけで処理してるよ。ページを閉じると素材は消えるから、'
+  + '残したいときは書き出して保存してね。「動画の音を下げる」は、録った声が流れている間だけ'
+  + '動画クリップの音量を下げる量のこと。';
+if (!navigator.mediaDevices?.getUserMedia) {
+  $('#shootHint').textContent = 'この環境ではカメラが使えないみたい（https でないと動かないよ）。';
+  $('#btnStartCam').disabled = true;
+}
+</script>

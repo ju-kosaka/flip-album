@@ -1,0 +1,10 @@
+# 自己署名証明書（秘密鍵が入る）
+.cert/
+
+# 同梱しない画像素材
+assets/
+
+# 社内向けメモ
+NOTES-internal.md
+
+.DS_Store

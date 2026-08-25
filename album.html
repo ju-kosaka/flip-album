@@ -1,0 +1,841 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14161c">
+<title>アルバム棚</title>
+<style>
+  :root{
+    --bg:#14161c; --panel:#1e222b; --line:#2f3542; --fg:#e9ebf2; --sub:#98a1b2;
+    --accent:#ffb04d; --paper:#fbf9f4; --a:0;
+  }
+  *{box-sizing:border-box; -webkit-tap-highlight-color:transparent;}
+  body{margin:0; min-height:100dvh; background:var(--bg); color:var(--fg);
+       font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Noto Sans JP",sans-serif;}
+
+  header{display:flex; align-items:center; gap:12px; flex-wrap:wrap;
+         padding:calc(env(safe-area-inset-top) + 18px) 20px 14px; max-width:1100px; margin-inline:auto;}
+  header h1{font-size:1.05rem; margin:0; font-weight:700; letter-spacing:.05em;}
+  header p{margin:0; font-size:.74rem; color:var(--sub);}
+  .file{margin-left:auto; background:var(--panel); border:1px solid var(--line); color:var(--fg);
+        font-size:.8rem; padding:9px 15px; border-radius:9px; cursor:pointer;}
+  .file input{display:none;}
+
+  /* ================= 棚（サムネイル） ================= */
+  .filewarn{max-width:1100px; margin:0 auto 4px; padding:11px 16px; border-radius:10px;
+            background:#ffb04d1a; border:1px solid #ffb04d55; color:var(--fg);
+            font-size:.76rem; line-height:1.8;}
+  .filewarn code{background:#0006; padding:2px 6px; border-radius:4px; font-size:.95em;}
+  .shelf{display:grid; gap:22px; padding:10px 20px 60px; max-width:1100px; margin-inline:auto;
+         grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); position:relative;}
+  /* ドロップ先の表示。outline はレイアウトを動かさないので、掴んだまま形が変わらない */
+  .shelf.dropping{outline:2px dashed var(--accent); outline-offset:-8px; border-radius:14px;}
+  .card.dropping .mini{outline:3px solid var(--accent); outline-offset:4px; border-radius:7px;}
+  .viewer.dropping .stage{outline:3px solid var(--accent); outline-offset:6px;}
+  .toast{position:fixed; left:50%; bottom:26px; transform:translateX(-50%); z-index:999;
+         background:#0b0d12e8; border:1px solid var(--line); color:var(--fg);
+         padding:10px 18px; border-radius:99px; font-size:.8rem; opacity:0;
+         pointer-events:none; transition:opacity .18s; max-width:min(90vw,520px); text-align:center;
+         white-space:pre-line; line-height:1.7;}
+  .toast[data-on]{opacity:1;}
+  /* カードは div。中に名前の入力欄と削除ボタンを置くので、button の入れ子にはできない
+     （インタラクティブ要素の入れ子は不正なHTMLで、Safari で壊れる）。
+     クリック対象は .mini に持たせ、キーボード操作もそちらで受ける。 */
+  .card{text-align:left;}
+  .mini{cursor:pointer;}
+  .mini:focus-visible{outline:2px solid var(--accent); outline-offset:4px; border-radius:7px;}
+  .mini{
+    position:relative; width:100%; aspect-ratio:3/2;
+    perspective:1100px; perspective-origin:50% 45%;
+    filter:drop-shadow(0 10px 20px #0009);
+  }
+  .mini .half{position:absolute; top:0; height:100%; width:50%; overflow:hidden; background:var(--paper);}
+  .mini .half.l{left:0;  border-radius:5px 2px 2px 5px;}
+  .mini .half.r{left:50%; border-radius:2px 5px 5px 2px;}
+  .mini img{width:100%; height:100%; object-fit:cover; display:block;
+            -webkit-user-drag:none; user-select:none;}
+  .sheet{position:absolute; top:0; left:50%; width:50%; height:100%;
+         transform-origin:left center; transform-style:preserve-3d;}
+  .sheet .f,.sheet .b{position:absolute; inset:0; overflow:hidden; background:var(--paper);
+                      backface-visibility:hidden; -webkit-backface-visibility:hidden;
+                      border-radius:2px 5px 5px 2px;}
+  .sheet .b{transform:rotateY(180deg); border-radius:5px 2px 2px 5px;
+            background:linear-gradient(100deg,#f3efe6,#fdfbf6);}
+  .sheet .b img{filter:brightness(.93);}   /* 裏面はわずかに沈ませて紙らしく */
+  /* 積み順は「めくる前は上の紙が手前 / めくった後は最後にめくった紙が手前」。
+     90度を通過するタイミングで z-index を入れ替えないと、先にめくった紙が
+     左ページの上に残り続けて、いつまでも同じ絵しか見えない。
+     閉じるときは上の紙から順に戻るよう、遅延を逆順にしてある。 */
+  .s1{z-index:4; transition:transform .6s cubic-bezier(.32,.72,.3,1) .50s, z-index 0s .80s;}
+  .s2{z-index:3; transition:transform .6s cubic-bezier(.32,.72,.3,1) .25s;}
+  .s3{z-index:2; transition:transform .6s cubic-bezier(.32,.72,.3,1) 0s,  z-index 0s .30s;}
+  @media (hover:hover){
+    .card:hover .s1{transform:rotateY(-166deg); z-index:2;
+      transition:transform .6s cubic-bezier(.32,.72,.3,1) 0s, z-index 0s .30s;}
+    .card:hover .s2{transform:rotateY(-166deg);
+      transition:transform .6s cubic-bezier(.32,.72,.3,1) .28s;}
+    .card:hover .s3{transform:rotateY(-166deg); z-index:4;
+      transition:transform .6s cubic-bezier(.32,.72,.3,1) .56s, z-index 0s .86s;}
+    .card:hover .mini{filter:drop-shadow(0 16px 26px #000b);}
+  }
+  /* キーボードで表紙にフォーカスしたときも同じ振り付け。:has() 非対応でも上の hover を
+     道連れにしないよう、セレクタリストにまとめず別ルールにしてある */
+  .card:has(.mini:focus-visible) .s1{transform:rotateY(-166deg); z-index:2;
+    transition:transform .6s cubic-bezier(.32,.72,.3,1) 0s, z-index 0s .30s;}
+  .card:has(.mini:focus-visible) .s2{transform:rotateY(-166deg);
+    transition:transform .6s cubic-bezier(.32,.72,.3,1) .28s;}
+  .card:has(.mini:focus-visible) .s3{transform:rotateY(-166deg); z-index:4;
+    transition:transform .6s cubic-bezier(.32,.72,.3,1) .56s, z-index 0s .86s;}
+  @media (prefers-reduced-motion:reduce){ .sheet{transition-duration:.01s !important;} }
+  .cardfoot{display:flex; align-items:center; gap:4px; margin:11px 0 0;}
+  .cardfoot .meta{flex:1; min-width:0;}
+  input.name{display:block; width:100%; background:transparent; border:1px solid transparent;
+             color:inherit; font:inherit; font-size:.87rem; font-weight:700;
+             padding:3px 6px; border-radius:6px; text-overflow:ellipsis;}
+  input.name:hover{border-color:var(--line); background:#ffffff08;}
+  input.name:focus{border-color:var(--accent); background:#ffffff0f; outline:none;}
+  .card .sub{margin:2px 7px 0; font-size:.72rem; color:var(--sub);}
+  /* 編集系は hover に隠さない。スマホでも常に押せる必要がある */
+  .cardbtn{flex:none; background:transparent; border:1px solid transparent; color:var(--sub);
+           font:inherit; font-size:.74rem; padding:6px 9px; border-radius:7px; cursor:pointer;}
+  .cardbtn:hover{border-color:var(--line); color:var(--fg);}
+  .cardbtn[data-arm]{border-color:var(--accent); color:var(--accent); font-weight:700;}
+  .card.new .mini{display:grid; place-items:center; border:1px dashed var(--line); border-radius:6px;
+                  filter:none; background:#ffffff06; color:var(--sub); font-size:.82rem; text-align:center; padding:14px;}
+
+  /* ================= ビューア（モーダル） ================= */
+  dialog{border:none; padding:0; margin:0; width:100%; max-width:100vw; height:100dvh; max-height:100dvh;
+         background:transparent; color:var(--fg); overflow:hidden;}
+  dialog::backdrop{background:#0b0d12e8; backdrop-filter:blur(10px);}
+  .viewer{height:100dvh; display:flex; flex-direction:column; align-items:center; justify-content:center;
+          gap:12px; padding:calc(env(safe-area-inset-top) + 54px) 16px calc(env(safe-area-inset-bottom) + 16px);}
+  .vhead{position:fixed; top:0; left:0; right:0; z-index:30; display:flex; align-items:center; gap:12px;
+         padding:calc(env(safe-area-inset-top) + 12px) 18px 12px;
+         background:linear-gradient(#0b0d12e0,#0b0d1200);}
+  .vhead input.t{font-size:.9rem; font-weight:700; font-family:inherit; color:var(--fg);
+                 background:transparent; border:1px solid transparent; border-radius:6px;
+                 padding:4px 7px; max-width:min(46vw, 320px); text-overflow:ellipsis;}
+  .vhead input.t:hover{border-color:var(--line); background:#ffffff0d;}
+  .vhead input.t:focus{border-color:var(--accent); background:#ffffff14; outline:none;}
+  .vhead .n{font-size:.74rem; color:var(--sub); font-variant-numeric:tabular-nums;}
+  .vhead button{margin-left:auto;}
+  button,label{font:inherit;}
+  .btn{background:var(--panel); border:1px solid var(--line); color:var(--fg); font-size:.82rem;
+       padding:9px 15px; border-radius:9px; cursor:pointer;}
+  .btn.main{background:var(--accent); border-color:var(--accent); color:#241802; font-weight:700;}
+  .btn[aria-pressed="true"]{border-color:var(--accent); color:var(--accent);}
+  .btn:disabled{opacity:.3; cursor:default;}
+
+  /* 幅だけでなく画面の高さからも上限を決める。決めないと本が操作ボタンを押し出す */
+  .book{perspective:2000px; perspective-origin:50% 45%; width:100%;
+        max-width:min(1000px, calc((100dvh - 240px) * 1.5));}
+  .stage{position:relative; width:100%; aspect-ratio:3/2; transform-style:preserve-3d;
+         filter:drop-shadow(0 22px 40px #000a); touch-action:pan-y;
+         user-select:none; -webkit-user-select:none;}
+  body.single .stage{aspect-ratio:2/3; margin-inline:auto;
+                     max-width:min(100%, 440px, calc((100dvh - 230px) * .667));}
+  .face{position:absolute; top:0; height:100%; width:50%; background:var(--paper); overflow:hidden;
+        container-type:inline-size;}
+  .face.l{left:0;  border-radius:6px 2px 2px 6px;}
+  .face.r{left:50%; border-radius:2px 6px 6px 2px;}
+  body.single .face.l{display:none;}
+  body.single .face.r{left:0; width:100%; border-radius:6px;}
+  .face img{width:100%; height:100%; object-fit:cover; display:block;
+            -webkit-user-drag:none; user-select:none; -webkit-user-select:none;}
+  .blank{position:absolute; inset:0;
+         background:repeating-linear-gradient(45deg,#f4f1ea 0 10px,#efece4 10px 20px);}
+  .no{position:absolute; bottom:9px; right:13px; font-size:.66rem; color:#0007; letter-spacing:.08em;}
+  .l .no{left:13px; right:auto;}
+  .cap{position:absolute; left:0; right:0; bottom:0; padding:2.2em .9em .8em; pointer-events:none;
+       font-size:16px; font-size:max(12px, 4.4cqw); font-weight:700; line-height:1.5; color:#fff;
+       text-shadow:0 1px 3px #000a,0 0 14px #0006; white-space:pre-wrap; word-break:break-word;
+       background:linear-gradient(#0000,#00000026 30%,#00000096);}
+  body.vertical .cap{left:auto; top:0; bottom:0; right:0; width:auto; max-width:62%;
+       writing-mode:vertical-rl; text-orientation:upright; padding:.9em .8em .9em 2.2em;
+       background:linear-gradient(270deg,#00000096,#00000026 70%,#0000);}
+  .gutter{position:absolute; top:0; left:50%; width:46px; height:100%; transform:translateX(-50%);
+          background:linear-gradient(90deg,#0000,#0000002e 45%,#00000038 50%,#0000002e 55%,#0000);
+          pointer-events:none; z-index:6;}
+  body.single .gutter{display:none;}
+  .leaf{position:absolute; top:0; left:50%; width:50%; height:100%;
+        transform-origin:left center; transform:rotateY(calc(var(--a) * 1deg));
+        transform-style:preserve-3d; z-index:20; pointer-events:none; display:none;}
+  body.single .leaf{left:0; width:100%;}
+  .leaf[data-on]{display:block;}
+  .leaf .face{inset:0; width:100%; backface-visibility:hidden; -webkit-backface-visibility:hidden;}
+  .leaf .face.front{border-radius:2px 6px 6px 2px;}
+  .leaf .face.back{transform:rotateY(180deg); border-radius:6px 2px 2px 6px;}
+  .shade{position:absolute; inset:0; pointer-events:none;}
+  .front .shade{background:linear-gradient(90deg,#00000059,#0000 38%);}
+  .back  .shade{background:linear-gradient(270deg,#00000059,#0000 38%);}
+
+  .vctl{display:flex; gap:10px; align-items:center; justify-content:center; flex-wrap:wrap;}
+  .capedit{display:flex; gap:8px; width:100%; max-width:1000px;}
+  .capedit input{flex:1; min-width:0; background:#ffffff0d; border:1px solid var(--line); color:var(--fg);
+                 font-size:.8rem; padding:9px 12px; border-radius:8px;}
+  .capedit[hidden]{display:none;}
+  .hint{font-size:.72rem; color:var(--sub); text-align:center; line-height:1.7;}
+  .savebox{display:flex; justify-content:center;}
+  .savebox a{text-decoration:none; background:var(--accent); border:1px solid var(--accent);
+             color:#241802; font-weight:700; font-size:.85rem; padding:11px 18px; border-radius:10px;}
+</style>
+<body>
+
+<header>
+  <div>
+    <h1>アルバム棚</h1>
+    <p>カードにカーソルを乗せるとページがめくれるよ。クリックで開く。<br>
+       画像はドラッグ＆ドロップでも追加できる（棚に落とせば新しいアルバム、カードに落とせばそこに追加）。</p>
+  </div>
+  <label class="file">アルバムを作る<input type="file" id="pick" accept="image/*" multiple></label>
+</header>
+
+<div class="filewarn" id="filewarn" hidden></div>
+
+<div class="shelf" id="shelf"></div>
+
+<dialog id="viewer">
+  <div class="vhead">
+    <input class="t" id="vtitle" aria-label="アルバム名" maxlength="60">
+    <span class="n" id="vpos"></span>
+    <button class="btn" id="close">閉じる ✕</button>
+  </div>
+  <div class="viewer">
+    <div class="book">
+      <div class="stage" id="stage">
+        <div class="face l" id="baseL"></div>
+        <div class="face r" id="baseR"></div>
+        <div class="gutter"></div>
+        <div class="leaf" id="leaf">
+          <div class="face front" id="faceF"></div>
+          <div class="face back"  id="faceB"></div>
+        </div>
+      </div>
+    </div>
+    <div class="vctl">
+      <button class="btn" id="prev">← 戻る</button>
+      <button class="btn main" id="next">めくる →</button>
+      <button class="btn" id="vert" aria-pressed="false">縦書き</button>
+      <button class="btn" id="edit" aria-pressed="false">文字を編集</button>
+      <button class="btn" id="export">1ファイルに書き出す</button>
+    </div>
+    <div class="savebox" id="savebox" hidden></div>
+    <div class="capedit" id="capedit" hidden>
+      <input id="capL" placeholder="左ページの文字">
+      <input id="capR" placeholder="右ページの文字">
+    </div>
+    <p class="hint">紙をドラッグしてもめくれるよ。← → キー、Esc で閉じる。</p>
+  </div>
+</dialog>
+
+<script>
+/* =====================================================================
+   アルバム棚 → 本を開いてめくるビューア。単一HTML・依存ゼロ・保存なし。
+
+   別ページ遷移ではなくモーダル(<dialog>)にしてある。理由は、選んだ画像を
+   blob URL で持つとページをまたいだ瞬間に無効になるから。保存先を持たない
+   制約なら同一ドキュメントに留まるのが素直で、<dialog>.showModal() なら
+   Esc・フォーカストラップ・背景の inert が最初から付いてくる。
+
+   めくりの要点:
+   - perspective は器に置く。紙に置くと遠近が破綻する
+   - 紙は「表=いまの右ページ / 裏=次の左ページ」の2面。backface-visibility で切替
+   - 紙は常に最前面。90度をまたぐ瞬間に本の下へ潜るのが定番の失敗
+   - ページの中身は要素を作り直さず src/textContent を差し替える。押下中に
+     イベントターゲットを外すと Chromium が pointercancel を投げる
+   - img の標準ドラッグ(dragstart)を止める。これも pointercancel の原因になる
+   ===================================================================== */
+
+const $ = s => document.querySelector(s);
+const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- サンプル画像 ---------- */
+function sample(n, hue0, label) {
+  const c = document.createElement('canvas');
+  c.width = 600; c.height = 900;
+  const x = c.getContext('2d');
+  const hue = (hue0 + n * 23) % 360;
+  const g = x.createLinearGradient(0, 0, 600, 900);
+  g.addColorStop(0, `hsl(${hue} 58% 74%)`);
+  g.addColorStop(1, `hsl(${(hue + 40) % 360} 52% 44%)`);
+  x.fillStyle = g; x.fillRect(0, 0, 600, 900);
+  x.globalAlpha = .16; x.fillStyle = '#fff';
+  for (let i = 0; i < 4; i++) { x.beginPath(); x.arc(110 + i*120, 240 + (i%3)*230, 70 + i*16, 0, 7); x.fill(); }
+  x.globalAlpha = 1;
+  x.fillStyle = '#ffffffb8'; x.font = '700 130px -apple-system, sans-serif';
+  x.textAlign = 'center'; x.textBaseline = 'middle';
+  x.fillText(String(n + 1), 300, 430);
+  x.fillStyle = '#ffffff9c'; x.font = '600 34px -apple-system, sans-serif';
+  x.fillText(label, 300, 560);
+  return c.toDataURL('image/jpeg', .8);
+}
+
+function makeAlbum(title, sub, hue, count, caps) {
+  return { id: nextId(), title, sub,
+           pages: Array.from({length: count}, (_, i) => sample(i, hue, sub)), caps: caps || [] };
+}
+
+/* 画像一式が置かれている環境だけ、それもアルバムとして棚に並べる。
+   リポジトリには同梱していないので、1枚目が読めなければ黙って飛ばす。 */
+const OPTIONAL_SET = {
+  dir: 'assets/kagkag',
+  title: 'カグカグ サテライトオフィス',
+  caps: ['サテライトオフィスのカグカグたち'],
+  files: ['01_sapporo','02_akita','03_sendai','04_takasaki','05_mishima','06_nagoya','07_maizuru',
+          '08_osaka','09_fukuoka','10_naha','11_hiroshima','12_kanazawa','13_takamatsu',
+          '14_yamaguchi','15_ho-chi-minh'],
+};
+
+let albumSeq = 0;                      // 連番は単調増加。削除しても名前が衝突しないようにする
+const nextId = () => 'al' + (++albumSeq);
+
+const albums = [
+  makeAlbum('海までの一日', 'seaside', 200, 8,
+            ['朝、いちばんの電車', '', '', '砂がまだ冷たい', '', '', '帰りに寄った店', '']),
+  makeAlbum('まちの休日', 'town', 28, 6,
+            ['商店街のはじっこ', '', '', 'コーヒーが濃かった', '', '']),
+  makeAlbum('山の朝', 'mountain', 120, 10,
+            ['まだ暗いうちに出た', '', '', '', '尾根に出た', '', '', '', '', 'また来よう']),
+];
+
+/* ---------- 棚を並べる ---------- */
+function renderShelf() {
+  const shelf = $('#shelf');
+  shelf.innerHTML = '';
+  for (const al of albums) shelf.appendChild(cardFor(al));
+  shelf.appendChild(newCard());
+}
+
+function cardFor(al) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.dataset.id = al.id;
+  // 静止時に見えるのは「左=0 / 紙の表=1」。めくるごとに 2|3 → 4|5 → 6|7 と変わる
+  card.innerHTML = `
+    <div class="mini" role="button" tabindex="0">
+      <div class="half l">${imgTag(al, 0)}</div>
+      <div class="half r">${imgTag(al, 7)}</div>
+      <div class="sheet s3"><div class="f">${imgTag(al, 5)}</div><div class="b">${imgTag(al, 6)}</div></div>
+      <div class="sheet s2"><div class="f">${imgTag(al, 3)}</div><div class="b">${imgTag(al, 4)}</div></div>
+      <div class="sheet s1"><div class="f">${imgTag(al, 1)}</div><div class="b">${imgTag(al, 2)}</div></div>
+    </div>
+    <div class="cardfoot">
+      <div class="meta">
+        <input class="name" value="${escapeHtml(al.title)}" aria-label="アルバム名" maxlength="60">
+        <p class="sub">${al.pages.length} ページ</p>
+      </div>
+      <button class="cardbtn del" type="button" aria-label="このアルバムを削除">削除</button>
+    </div>`;
+
+  const mini = card.querySelector('.mini');
+  mini.setAttribute('aria-label', `${al.title} を開く`);
+  mini.onclick = () => openAlbum(al.id);
+  mini.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openAlbum(al.id); }
+  };
+
+  const name = card.querySelector('input.name');
+  name.oninput = e => {
+    al.title = e.target.value;
+    mini.setAttribute('aria-label', `${al.title} を開く`);
+  };
+  name.onkeydown = e => {
+    if (e.key === 'Enter') e.target.blur();
+    if (e.key === 'Escape') { e.target.value = al.title; e.target.blur(); }
+  };
+  name.onblur = e => {
+    if (!e.target.value.trim()) { al.title = '名前のないアルバム'; e.target.value = al.title; }
+  };
+
+  // 削除は2段階。1回目で「本当に消す？」に変わり、4秒たつと戻る
+  dropZone(card, files => appendToAlbum(al, files));   // このカードに落とすと追加
+
+  const del = card.querySelector('.del');
+  let armTimer = null;
+  del.onclick = () => {
+    // dataset に空文字を入れると !'' が真になって毎回ここへ戻ってしまう。値で判定する
+    if (del.dataset.arm !== '1') {
+      del.dataset.arm = '1'; del.textContent = '本当に消す？';
+      armTimer = setTimeout(() => { delete del.dataset.arm; del.textContent = '削除'; }, 4000);
+      return;
+    }
+    clearTimeout(armTimer);
+    removeAlbum(al.id);
+  };
+  return card;
+}
+
+function newCard() {
+  const add = document.createElement('label');
+  add.className = 'card new';
+  add.innerHTML = `<div class="mini">＋<br>画像を選んで<br>アルバムを作る</div>
+                   <div class="cardfoot"><div class="meta">
+                     <p class="sub" style="margin:6px 7px">端末の中だけで作られるよ</p>
+                   </div></div>`;
+  const input = document.createElement('input');
+  input.type = 'file'; input.accept = 'image/*'; input.multiple = true; input.style.display = 'none';
+  input.onchange = e => { addAlbum(e.target.files); e.target.value = ''; };
+  add.appendChild(input);
+  const mini = add.querySelector('.mini');
+  mini.setAttribute('role', 'button');
+  mini.setAttribute('tabindex', '0');
+  mini.setAttribute('aria-label', '画像を選んでアルバムを作る');
+  mini.onkeydown = e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+  };
+  dropZone(add, files => addAlbum(files));
+  return add;
+}
+
+function removeAlbum(id) {
+  const i = albums.findIndex(a => a.id === id);
+  if (i < 0) return;
+  const [gone] = albums.splice(i, 1);
+  if (dlg.open && album === gone) dlg.close();      // 開いているものを消したら閉じる
+  renderShelf();                                     // albums を触ったら必ず描き直す
+  // カードを作り直すとフォーカスが body に落ちる。キーボードで辿っていた位置を保つ
+  const cards = $('#shelf').children;
+  cards[Math.min(i, cards.length - 1)]?.querySelector('.mini')?.focus();
+  // 取り消しは blob URL だけ。assets の相対パスや canvas の data URL に revoke は効かない。
+  // 描き直したあとに実行しないと、描画中に死んだ URL を参照することになる
+  for (const u of gone.pages) if (typeof u === 'string' && u.startsWith('blob:')) URL.revokeObjectURL(u);
+}
+
+const imgTag = (al, i) => al.pages.length
+  ? `<img src="${al.pages[i % al.pages.length]}" alt="">` : '';
+const escapeHtml = s => s.replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+$('#pick').onchange = e => { addAlbum(e.target.files); e.target.value = ''; };
+function addAlbum(fileList) {
+  const files = [...fileList].filter(f => f.type.startsWith('image/'));
+  if (!files.length) return;
+  const id = nextId();
+  albums.push({
+    id,
+    title: `マイアルバム ${albumSeq}`,      // 配列長ではなく通し番号。削除しても名前が衝突しない
+    sub: 'mine',
+    pages: files.map(f => URL.createObjectURL(f)),
+    caps: files.map(() => ''),
+  });
+  renderShelf();
+  toast(`「マイアルバム ${albumSeq}」を作ったよ（${files.length} 枚）`);
+}
+
+/* ================= ビューア ================= */
+let album = null, pages = [], caps = [];
+let idx = 0, single = false, angle = 0, anim = null, drag = null;
+
+const FACE = '<img alt=""><div class="blank"></div><div class="cap"></div><span class="no"></span>';
+for (const id of ['baseL','baseR','faceF','faceB']) $('#'+id).insertAdjacentHTML('afterbegin', FACE);
+for (const id of ['faceF','faceB']) $('#'+id).insertAdjacentHTML('beforeend', '<div class="shade"></div>');
+
+function fill(face, i) {
+  const img = face.querySelector('img');
+  const ok = i >= 0 && i < pages.length;
+  img.style.display = ok ? '' : 'none';
+  face.querySelector('.blank').style.display = ok ? 'none' : '';
+  if (ok && img.getAttribute('src') !== pages[i]) img.src = pages[i];
+  face.querySelector('.no').textContent = ok ? String(i + 1) : '';
+  const cap = face.querySelector('.cap');
+  const text = ok ? (caps[i] || '') : '';
+  cap.textContent = text;
+  cap.style.display = text ? '' : 'none';
+}
+
+function preload(...idxs) {
+  for (const i of idxs) {
+    if (i < 0 || i >= pages.length) continue;
+    const img = new Image(); img.src = pages[i];
+    img.decode?.().catch(() => {});
+  }
+}
+
+function render() {
+  if (single) fill($('#baseR'), idx);
+  else { fill($('#baseL'), idx); fill($('#baseR'), idx + 1); }
+  const last = Math.min(idx + 2, pages.length);
+  $('#vpos').textContent = single || last === idx + 1      // 末尾が1ページだけのとき
+    ? `${idx + 1} / ${pages.length}`
+    : `${idx + 1}-${last} / ${pages.length}`;
+  $('#prev').disabled = idx <= 0;
+  $('#next').disabled = idx + (single ? 1 : 2) >= pages.length;
+  syncCapInputs();
+  preload(idx + 2, idx + 3, idx - 1, idx - 2);
+}
+
+function syncCapInputs() {
+  $('#capL').style.display = single ? 'none' : '';
+  $('#capL').value = caps[idx] || '';
+  $('#capR').value = (single ? caps[idx] : caps[idx + 1]) || '';
+  $('#capR').placeholder = single ? 'このページの文字' : '右ページの文字';
+}
+$('#capL').oninput = e => { caps[idx] = e.target.value; fill($('#baseL'), idx); };
+$('#capR').oninput = e => { const i = single ? idx : idx + 1; caps[i] = e.target.value; fill($('#baseR'), i); };
+$('#vert').onclick = () => {
+  const on = document.body.classList.toggle('vertical');
+  $('#vert').setAttribute('aria-pressed', String(on));
+};
+$('#edit').onclick = () => {
+  const on = $('#capedit').hidden;
+  $('#capedit').hidden = !on;
+  $('#edit').setAttribute('aria-pressed', String(on));
+};
+
+/* ---------- 角度 ---------- */
+function setAngle(deg) {
+  angle = clamp(deg, -180, 0);
+  document.documentElement.style.setProperty('--a', angle);
+  const lift = Math.sin((Math.abs(angle) / 180) * Math.PI);
+  const v = (0.15 + lift * 0.85).toFixed(3);
+  $('#faceF').querySelector('.shade').style.opacity = v;
+  $('#faceB').querySelector('.shade').style.opacity = v;
+}
+window.setAngle = setAngle;
+
+/* ---------- めくり ---------- */
+const STEP = () => single ? 1 : 2;
+
+function armLeaf(dir) {
+  if (dir > 0) {
+    if (single) { fill($('#faceF'), idx); fill($('#faceB'), idx + 1); fill($('#baseR'), idx + 2); }
+    else {
+      fill($('#faceF'), idx + 1); fill($('#faceB'), idx + 2);
+      fill($('#baseL'), idx);     fill($('#baseR'), idx + 3);
+    }
+  } else {
+    if (single) { fill($('#faceF'), idx - 1); fill($('#faceB'), idx); fill($('#baseR'), idx + 1); }
+    else {
+      fill($('#faceF'), idx - 1); fill($('#faceB'), idx);
+      fill($('#baseL'), idx - 2); fill($('#baseR'), idx + 1);
+    }
+  }
+  $('#leaf').dataset.on = '';
+}
+
+function land(dir) {
+  idx = clamp(idx + (dir > 0 ? STEP() : -STEP()), 0, Math.max(0, pages.length - 1));
+  if (!single && idx % 2) idx -= 1;
+  render();
+  delete $('#leaf').dataset.on;
+  setAngle(0);
+}
+
+const easeInOut = t => t < .5 ? 4*t*t*t : 1 - Math.pow(-2*t + 2, 3) / 2;
+
+function animateTo(target, onDone) {
+  cancelAnimationFrame(anim);
+  const from = angle, dist = target - from;
+  const dur = reduceMotion ? 1 : 280 + Math.abs(dist) * 1.7;
+  const t0 = performance.now();
+  const step = now => {
+    const p = clamp((now - t0) / dur, 0, 1);
+    setAngle(from + dist * easeInOut(p));
+    if (p < 1) anim = requestAnimationFrame(step); else onDone?.();
+  };
+  anim = requestAnimationFrame(step);
+}
+
+function abort() { delete $('#leaf').dataset.on; setAngle(0); render(); }
+
+function flip(dir) {
+  if (drag || $('#leaf').dataset.on !== undefined) return;
+  const s = STEP();
+  if (dir > 0 && idx + s >= pages.length) return;
+  if (dir < 0 && idx - s < 0) return;
+  armLeaf(dir);
+  setAngle(dir > 0 ? 0 : -180);
+  animateTo(dir > 0 ? -180 : 0, () => land(dir));
+}
+$('#next').onclick = () => flip(1);
+$('#prev').onclick = () => flip(-1);
+
+/* ---------- ドラッグ ---------- */
+// img の標準ドラッグを止めないと HTML5 ドラッグが始まり pointercancel でめくりが中断する
+$('#stage').addEventListener('dragstart', e => e.preventDefault());
+$('#stage').addEventListener('pointerdown', e => {
+  if (drag || $('#leaf').dataset.on !== undefined) return;
+  const rect = $('#stage').getBoundingClientRect();
+  const x = e.clientX - rect.left;
+  const fwd = single ? x > rect.width * .35 : x > rect.width / 2;
+  const s = STEP();
+  if (fwd && idx + s >= pages.length) return;
+  if (!fwd && idx - s < 0) return;
+  cancelAnimationFrame(anim);
+  armLeaf(fwd ? 1 : -1);
+  setAngle(fwd ? 0 : -180);
+  drag = { dir: fwd ? 1 : -1, x0: e.clientX, w: single ? rect.width : rect.width / 2, base: fwd ? 0 : -180 };
+});
+addEventListener('pointermove', e => {
+  if (!drag) return;
+  setAngle(drag.base + ((e.clientX - drag.x0) / drag.w) * 180);
+});
+function endDrag(cancelled) {
+  if (!drag) return;
+  const d = drag; drag = null;
+  const done = !cancelled && (d.dir > 0 ? angle < -90 : angle > -90);
+  if (done) animateTo(d.dir > 0 ? -180 : 0, () => land(d.dir));
+  else animateTo(d.base, abort);
+}
+addEventListener('pointerup', () => endDrag(false));
+addEventListener('pointercancel', () => endDrag(true));
+
+/* ---------- 開閉 ---------- */
+const dlg = $('#viewer');
+function openAlbum(id) {
+  album = albums.find(a => a.id === id);
+  if (!album) return;
+  pages = album.pages;
+  while (album.caps.length < pages.length) album.caps.push('');
+  caps = album.caps;
+  idx = 0; setAngle(0); delete $('#leaf').dataset.on;
+  $('#vtitle').value = album.title;
+  $('#savebox').hidden = true;      // 前に書き出したリンクを残さない
+  applyMode(true);
+  dlg.showModal();
+  preload(0, 1, 2, 3);
+}
+// ビューア側からも名前を直せる。棚の再描画は確定時だけ（毎打鍵だとカードを作り直してしまう）
+$('#vtitle').oninput = e => { if (album) album.title = e.target.value; };
+$('#vtitle').onblur = e => {
+  if (!album) return;
+  if (!e.target.value.trim()) { album.title = '名前のないアルバム'; e.target.value = album.title; }
+  renderShelf();
+};
+$('#vtitle').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
+dlg.addEventListener('close', () => renderShelf());   // 閉じたら棚に反映
+
+$('#close').onclick = () => dlg.close();
+dlg.addEventListener('click', e => {          // 本やボタン以外を押したら閉じる
+  if (e.target.closest('.book, .vctl, .capedit, .vhead, .hint')) return;
+  dlg.close();
+});
+dlg.addEventListener('close', () => { drag = null; cancelAnimationFrame(anim); });
+addEventListener('keydown', e => {
+  if (!dlg.open) return;
+  if (e.key === 'Escape') { e.preventDefault(); dlg.close(); return; }
+  if (e.target.tagName === 'INPUT') return;
+  if (e.key === 'ArrowRight') flip(1);
+  if (e.key === 'ArrowLeft') flip(-1);
+});
+
+/* =====================================================================
+   画像のドラッグ＆ドロップ
+   外部ファイルの D&D は dragenter/dragover/drop の系統で、めくり操作の pointerdown とは
+   別系統なので競合しない。#stage で dragstart を止めているのはページ内の img が
+   引っ張られるのを防ぐためで、外から持ち込むファイルには関係しない。
+   ===================================================================== */
+
+const toastEl = document.createElement('div');
+toastEl.className = 'toast';
+let toastTimer = null;
+function toast(msg, ms = 2400) {
+  toastEl.textContent = msg;
+  // モーダルは top layer に出るので、開いている間は dialog の中に置かないと隠れる
+  (dlg.open ? dlg.querySelector('.viewer') : document.body).appendChild(toastEl);
+  toastEl.dataset.on = '';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => delete toastEl.dataset.on, ms);
+}
+
+const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files');
+
+function dropZone(el, onFiles) {
+  let depth = 0;   // 子要素をまたぐたび dragleave が飛ぶので、出入りを数えて相殺する
+  el.addEventListener('dragenter', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    if (++depth === 1) el.classList.add('dropping');
+  });
+  el.addEventListener('dragover', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation();      // これを止めないと drop が発火しない
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  el.addEventListener('dragleave', e => {
+    if (!hasFiles(e)) return;
+    e.stopPropagation();
+    if (--depth <= 0) { depth = 0; el.classList.remove('dropping'); }
+  });
+  el.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); e.stopPropagation();
+    depth = 0; el.classList.remove('dropping');
+    const files = [...e.dataTransfer.files].filter(f => f.type.startsWith('image/'));
+    if (files.length) onFiles(files);
+    else toast('画像ファイルだけ受け取れるよ');
+  });
+}
+
+// 領域の外に落ちたときにブラウザが画像を開いてしまわないようにする
+for (const t of ['dragover', 'drop']) {
+  document.addEventListener(t, e => { if (hasFiles(e)) e.preventDefault(); });
+}
+
+function appendToAlbum(al, files) {
+  al.pages.push(...files.map(f => URL.createObjectURL(f)));
+  while (al.caps.length < al.pages.length) al.caps.push('');
+  renderShelf();
+  if (dlg.open && album === al) { pages = al.pages; caps = al.caps; render(); }
+  toast(`「${al.title}」に ${files.length} 枚 追加したよ`);   // al.title は編集後の値を持つ
+}
+
+dropZone($('#shelf'), files => addAlbum(files));          // 棚 → 新しいアルバム
+dropZone($('.viewer'), files => {                          // ビューア → 開いているアルバム
+  if (album) appendToAlbum(album, files);
+});
+
+/* =====================================================================
+   アルバムを1ファイルに書き出す
+   bookflip.html をテンプレートとして読み、画像を data URI で埋め込む。
+   めくりのコードを2か所に持たないよう、テンプレートは実ファイルから取っている
+   （なので http(s) 経由で開いている必要がある。file:// では fetch が通らない）。
+   ===================================================================== */
+
+let lastExportUrl = null;
+
+const blobToDataUri = blob => new Promise((res, rej) => {
+  const fr = new FileReader();
+  fr.onload = () => res(fr.result);
+  fr.onerror = () => rej(new Error('画像を読み込めなかった'));
+  fr.readAsDataURL(blob);
+});
+
+async function toDataUri(src, maxEdge = 1600) {
+  if (src.startsWith('data:')) return src;          // canvas 生成のサンプルはそのまま使える
+  const blob = await (await fetch(src)).blob();
+  let bmp = null;
+  try { bmp = await createImageBitmap(blob); } catch {}
+  if (!bmp || Math.max(bmp.width, bmp.height) <= maxEdge) {
+    bmp?.close?.();
+    return blobToDataUri(blob);                     // 小さいものは再エンコードしない（劣化させない）
+  }
+  const k = maxEdge / Math.max(bmp.width, bmp.height);
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  bmp.close?.();
+  return c.toDataURL('image/jpeg', 0.86);
+}
+
+const cut = (src, a, b) => {                        // 目印で囲まれた範囲を取り除く
+  const i = src.indexOf(a), j = src.indexOf(b);
+  return (i < 0 || j < 0) ? src : src.slice(0, i) + src.slice(j + b.length);
+};
+const swap = (src, a, b, body) => {                 // 目印で囲まれた範囲を差し替える
+  const i = src.indexOf(a), j = src.indexOf(b);
+  if (i < 0 || j < 0) throw new Error('テンプレートの目印が見つからない');
+  return src.slice(0, i) + body + src.slice(j + b.length);
+};
+
+// file:// は origin が null 扱いになるので、同じフォルダのファイルでも fetch が通らない。
+// テンプレートも画像も読めないため、書き出しは原理的にできない（表示だけは動く）
+const OVER_HTTP = location.protocol === 'http:' || location.protocol === 'https:';
+const SERVE_HINT = 'ターミナルで\n  cd ~/Claude/media-vlog-webapp && python3 -m http.server 8000\n'
+  + 'を動かして http://localhost:8000/album.html から開いてね';
+
+async function exportAlbum() {
+  if (!album || !pages.length) return;
+  if (!OVER_HTTP) {
+    toast('いま file:// で開いてるから書き出せないの。\n' + SERVE_HINT, 9000);
+    return;
+  }
+  const btn = $('#export'), label = btn.textContent;
+  btn.disabled = true;
+  try {
+    const res = await fetch('bookflip.html');
+    if (!res.ok) throw new Error('bookflip.html が読めない');
+    let tpl = await res.text();
+
+    const uris = [];
+    for (let i = 0; i < pages.length; i++) {
+      btn.textContent = `埋め込み中 ${i + 1}/${pages.length}`;
+      uris.push(await toDataUri(pages[i]));
+    }
+    btn.textContent = '組み立て中…';
+
+    tpl = swap(tpl, '/* @@ALBUM_DATA@@ */', '/* @@END_ALBUM_DATA@@ */',
+      `pages = ${JSON.stringify(uris)};\n  caps = ${JSON.stringify(caps.slice(0, uris.length))};`);
+    tpl = cut(tpl, '<!-- @@PICKER@@ -->', '<!-- @@END_PICKER@@ -->');
+    tpl = cut(tpl, '/* @@PICKER_JS@@ */', '/* @@END_PICKER_JS@@ */');
+    tpl = swap(tpl, '<!-- @@HINT@@ -->', '<!-- @@END_HINT@@ -->',
+      '<p class="hint">紙を<b>ドラッグ</b>してもめくれるよ。← → キーでも動く。<br>' +
+      'このファイル1つで完結してるから、そのまま送っても見られるよ。</p>');
+    tpl = tpl.replace('<title>めくるアルバム</title>', `<title>${escapeHtml(album.title)}</title>`)
+             .replace('<h1>めくるアルバム</h1>', `<h1>${escapeHtml(album.title)}</h1>`);
+
+    const name = (album.title.replace(/[\/\\:*?"<>|]/g, '_').trim() || 'album') + '.html';
+    showSaveLink(new Blob([tpl], { type: 'text/html;charset=utf-8' }), name);
+  } catch (e) {
+    // fetch 自体が投げたのか、応答が悪かったのかを分けて伝える
+    const why = e.message === 'Failed to fetch'
+      ? `bookflip.html を読めなかった（${location.protocol}）。同じフォルダに置いてある？`
+      : e.message;
+    toast('書き出せなかった: ' + why, 5000);
+  } finally {
+    btn.disabled = false; btn.textContent = label;
+  }
+}
+
+// 自動でダウンロードを始めない。await をまたいだ programmatic download は
+// Safari が拒むことがあるので、押せるリンクを出してユーザーの操作で保存させる
+function showSaveLink(blob, name) {
+  if (lastExportUrl) URL.revokeObjectURL(lastExportUrl);
+  lastExportUrl = URL.createObjectURL(blob);
+  const box = $('#savebox');
+  box.hidden = false;
+  box.innerHTML = '';
+  const a = document.createElement('a');
+  a.href = lastExportUrl; a.download = name;
+  a.textContent = `⬇ ${name}（${(blob.size / 1048576).toFixed(1)}MB）を保存`;
+  box.appendChild(a);
+  toast('書き出せたよ。下のボタンで保存して♡');
+}
+
+$('#export').onclick = exportAlbum;
+
+/* ---------- 見開き / 単ページ ---------- */
+const mq = matchMedia('(max-width: 700px)');
+function applyMode(force) {
+  const was = single;
+  single = mq.matches;
+  if (force || was !== single) {
+    document.body.classList.toggle('single', single);
+    if (!single && idx % 2) idx -= 1;
+    setAngle(0); delete $('#leaf').dataset.on;
+    if (pages.length) render();
+  }
+}
+mq.addEventListener('change', () => applyMode(false));
+single = mq.matches;
+document.body.classList.toggle('single', single);
+
+// file:// で開いていると書き出しが使えないので、最初に伝えておく
+if (!OVER_HTTP) {
+  const w = $('#filewarn');
+  w.hidden = false;
+  w.innerHTML = 'いま <code>file://</code> で開いてるよ。見るだけなら動くけど、'
+    + '<b>「1ファイルに書き出す」は使えない</b>の（ブラウザがローカルファイルの読み込みを禁じてるから）。<br>'
+    + '書き出したいときは <code>cd ~/Claude/media-vlog-webapp &amp;&amp; python3 -m http.server 8000</code> '
+    + 'を動かして <code>http://localhost:8000/album.html</code> から開いてね。';
+}
+
+renderShelf();
+
+// 追加の画像一式があれば棚の先頭に足す。無ければ何も起きない
+(async () => {
+  const ok = await new Promise(res => {
+    const img = new Image();
+    img.onload = () => res(true);
+    img.onerror = () => res(false);
+    img.src = `${OPTIONAL_SET.dir}/${OPTIONAL_SET.files[0]}.jpg`;
+  });
+  if (!ok) return;
+  albums.unshift({
+    id: nextId(), title: OPTIONAL_SET.title, sub: 'local',
+    pages: OPTIONAL_SET.files.map(n => `${OPTIONAL_SET.dir}/${n}.jpg`),
+    caps: [...OPTIONAL_SET.caps],
+  });
+  renderShelf();
+})();
+</script>
